@@ -10,10 +10,11 @@ import http from 'http';
 import https from 'https';
 import swaggerUi from 'swagger-ui-express';
 
-import { sequelize, getConnectionStats, closeAllCompanyConnections } from './config/database.config';
+import { sequelize, getConnectionStats, closeAllCompanyConnections, prewarmCompanyConnections } from './config/database.config';
 import { swaggerSpec } from './config/swagger';
 import { createUploadFolders } from './middleware/createUploadFolders';
 import { setCompanyDatabase } from './middleware/companyDb.middleware';
+import { fastGetCacheMiddleware } from './middleware/fastGetCache.middleware';
 
 import authRoutes from './routes/configuration/login.route';
 import appRoutes from './routes/index.route';
@@ -25,8 +26,9 @@ const PORT = process.env.PORT;
 
 // ─── Core middleware ─────────────────────────────────────────────────────────
 
+app.disable('x-powered-by');
 app.use(cors({ origin: '*', credentials: true }));
-app.use(compression({ threshold: 512 })); // compress responses > 512 bytes
+app.use(compression({ threshold: 512, level: 1 })); // fastest gzip level for low-latency JSON responses
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 app.use(morgan(':method :url :status :response-time ms'));
@@ -432,6 +434,7 @@ if (fs.existsSync(externalTicketingUploadsPath)) {
 (async () => {
     try {
         await sequelize.authenticate();
+        prewarmCompanyConnections();
     } catch (err) {
         console.error('❌ DB connection failed:', err);
         process.exit(1);
@@ -455,6 +458,7 @@ app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 //   4. Attaches req.companyDB so that controllers just call getDbConnection(req)
 //
 app.use('/api', setCompanyDatabase);
+app.use('/api', fastGetCacheMiddleware);
 
 // Protected API routes
 app.use('/api', appRoutes);

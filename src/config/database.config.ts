@@ -73,6 +73,7 @@ function buildDialectOptions(instance?: string, explicitPort?: number): any {
             trustServerCertificate: true,
             requestTimeout: 60000,
             connectTimeout: 60000,  // WAN-safe: remote server needs more time to connect
+            packetSize: 32768,      // 32KB TDS packets (8x default 4KB) for fast WAN data transfer
             enableArithAbort: true,   // Faster SQL Server query execution
             abortTransactionOnError: true,
             keepAlive: true,          // Prevent firewall from silently dropping connections
@@ -99,7 +100,7 @@ export const getDefaultConnection = (): Sequelize => {
             database: process.env.DATABASE,
             logging: false,
             dialectOptions: buildDialectOptions(h.instance, h.port),
-            pool: { max: 50, min: 0, acquire: 60000, idle: 60000, evict: 1000 },
+            pool: { max: 50, min: 5, acquire: 60000, idle: 60000, evict: 15000 },
             retry: {
                 match: [
                     /ECONNRESET/,
@@ -148,7 +149,9 @@ export const getDefaultSqlConnection = async (): Promise<sql.ConnectionPool> => 
             trustServerCertificate: true,
             requestTimeout: 60000,
             connectTimeout: 60000,     // WAN-safe: remote server needs more time to connect
-            enableArithAbort: true,   // Faster SQL Server query execution
+            packetSize: 32768,         // 32KB TDS packets for fast WAN data transfer
+            enableArithAbort: true,    // Faster SQL Server query execution
+            abortTransactionOnError: true,
             ...(h.instance && !h.port && { instanceName: h.instance }),
         },
         pool: {
@@ -479,7 +482,7 @@ export async function getCompanyDatabase(identifier: number | string): Promise<S
         database: config.database,
         logging: false,
         dialectOptions: buildDialectOptions(config.instance, config.port),
-        pool: { max: 50, min: 0, acquire: 60000, idle: 60000, evict: 1000 },
+        pool: { max: 50, min: 5, acquire: 60000, idle: 60000, evict: 15000 },
         retry: {
             match: [
                 /ECONNRESET/,
@@ -684,7 +687,9 @@ export const getCompanySqlConnection = async (companyId: number | string): Promi
             trustServerCertificate: true,
             requestTimeout: 60000,
             connectTimeout: 60000,     // WAN-safe: remote server needs more time to connect
-            enableArithAbort: true,   // Faster SQL Server query execution
+            packetSize: 32768,         // 32KB TDS packets for fast WAN data transfer
+            enableArithAbort: true,    // Faster SQL Server query execution
+            abortTransactionOnError: true,
             ...(config.instance && !config.port && { instanceName: config.instance }),
         },
         pool: {
@@ -709,6 +714,15 @@ export const getCompanySqlConnection = async (companyId: number | string): Promi
         sqlConnecting.delete(key);
     }
 };
+
+// Pre-warm all configured company DB connection pools in the background so remote servers are ready immediately
+export function prewarmCompanyConnections(): void {
+    const ids = getAllCompanyIds();
+    if (ids.length === 0) return;
+    void Promise.allSettled(
+        ids.map(id => getCompanyDatabase(id).catch(() => null))
+    );
+}
 
 // Close all company connections
 export async function closeAllCompanyConnections(): Promise<void> {

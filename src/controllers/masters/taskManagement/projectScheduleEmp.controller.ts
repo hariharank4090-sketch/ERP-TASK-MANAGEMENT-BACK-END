@@ -104,6 +104,34 @@ interface TaskDetailCacheEntry {
 const taskDetailListCache = new Map<string, TaskDetailCacheEntry>();
 const TASK_DETAIL_CACHE_TTL = 5000; // 5 seconds cache
 
+// Per-DB cache for optional columns on tbl_Project_Schedule (avoids repeated sys.columns round-trips)
+interface ScheduleColumnFlags {
+    hasTicketIdCol: boolean;
+    hasSchCompDateCol: boolean;
+    hasUpdateDateCol: boolean;
+}
+const scheduleColsCache = new Map<string, ScheduleColumnFlags>();
+
+async function getScheduleColumnFlags(companyDB: Sequelize, dbKey: string): Promise<ScheduleColumnFlags> {
+    const cached = scheduleColsCache.get(dbKey);
+    if (cached) return cached;
+
+    const scheduleCols: any[] = await companyDB.query(
+        `SELECT name FROM sys.columns 
+         WHERE object_id = OBJECT_ID('tbl_Project_Schedule') 
+           AND name IN ('Ticket_Id', 'Sch_Comp_Date', 'Update_Date')`,
+        { type: 'SELECT' }
+    );
+    const scheduleColSet = new Set((scheduleCols || []).map((c: any) => String(c.name).toLowerCase()));
+    const flags: ScheduleColumnFlags = {
+        hasTicketIdCol: scheduleColSet.has('ticket_id'),
+        hasSchCompDateCol: scheduleColSet.has('sch_comp_date'),
+        hasUpdateDateCol: scheduleColSet.has('update_date')
+    };
+    scheduleColsCache.set(dbKey, flags);
+    return flags;
+}
+
 export const invalidateTaskDetailCache = () => {
     taskDetailListCache.clear();
 };
@@ -122,7 +150,7 @@ export const getAllTaskDetails = async (req: Request, res: Response) => {
             });
         }
 
-        const currentDBName = (req as any).currentDBName || 'default';
+        const currentDBName = (req as any).currentDBName || (companyDB as any)?.config?.database || 'default';
         const cacheKey = `${currentDBName}_taskdetails_${JSON.stringify(req.query)}`;
         const cached = taskDetailListCache.get(cacheKey);
         if (cached && Date.now() < cached.expiry) {
@@ -133,30 +161,22 @@ export const getAllTaskDetails = async (req: Request, res: Response) => {
             });
         }
 
+        const parsed = validation.data!;
+        const Project_Id = parsed.Project_Id ?? parsed.projectId;
+        const Sch_Id = parsed.Sch_Id ?? parsed.schId ?? parsed.sch_id;
+        const Task_Id = parsed.Task_Id ?? parsed.taskId;
+        const Emp_Id = parsed.Emp_Id ?? parsed.empId;
+        const Assigned_Emp_Id = parsed.Assigned_Emp_Id ?? parsed.assignedEmpId;
+        const Invovled_Stat = parsed.Invovled_Stat ?? parsed.involvedStat;
         const {
-            Project_Id,
-            Sch_Id,
-            Task_Id,
-            Emp_Id,
-            Assigned_Emp_Id,
-            Invovled_Stat,
             from_Task_Assign_dt,
             to_Task_Assign_dt,
             sortBy = 'td.Id',
             sortOrder = 'DESC'
-        } = validation.data!;
+        } = parsed;
 
-        // Check optional columns on tbl_Project_Schedule to avoid invalid column errors across tenant DBs
-        const scheduleCols: any[] = await companyDB.query(
-            `SELECT name FROM sys.columns 
-             WHERE object_id = OBJECT_ID('tbl_Project_Schedule') 
-               AND name IN ('Ticket_Id', 'Sch_Comp_Date', 'Update_Date')`,
-            { type: 'SELECT' }
-        );
-        const scheduleColSet = new Set((scheduleCols || []).map((c: any) => String(c.name).toLowerCase()));
-        const hasTicketIdCol = scheduleColSet.has('ticket_id');
-        const hasSchCompDateCol = scheduleColSet.has('sch_comp_date');
-        const hasUpdateDateCol = scheduleColSet.has('update_date');
+        // Cached optional column check on tbl_Project_Schedule to avoid invalid column errors across tenant DBs
+        const { hasTicketIdCol, hasSchCompDateCol, hasUpdateDateCol } = await getScheduleColumnFlags(companyDB, currentDBName);
 
         const outerApplyExtraCols = [
             hasSchCompDateCol ? 'ps2.Sch_Comp_Date' : null,
@@ -416,9 +436,9 @@ export const getTaskDetailById = async (req: Request, res: Response) => {
                 t.Task_Name,
                 t.Task_Desc,
                 t.Task_Type_Id
-             FROM tbl_Task_Details td
-             LEFT JOIN tbl_Project_Schedule ps ON td.Task_Id = ps.Task_Id
-             LEFT JOIN tbl_Task t ON td.Task_Id = t.Task_Id
+             FROM tbl_Task_Details td WITH (NOLOCK)
+             LEFT JOIN tbl_Project_Schedule ps WITH (NOLOCK) ON ps.Sch_Id = td.Sch_Id
+             LEFT JOIN tbl_Task t WITH (NOLOCK) ON td.Task_Id = t.Task_Id
              WHERE td.Id = :id`,
             {
                 replacements: { id },
@@ -479,9 +499,9 @@ export const getTaskDetailsByProject = async (req: Request, res: Response) => {
                 t.Task_Name,
                 t.Task_Desc,
                 t.Task_Type_Id
-             FROM tbl_Task_Details td
-             LEFT JOIN tbl_Project_Schedule ps ON td.Task_Id = ps.Task_Id
-             LEFT JOIN tbl_Task t ON td.Task_Id = t.Task_Id
+             FROM tbl_Task_Details td WITH (NOLOCK)
+             LEFT JOIN tbl_Project_Schedule ps WITH (NOLOCK) ON ps.Sch_Id = td.Sch_Id
+             LEFT JOIN tbl_Task t WITH (NOLOCK) ON td.Task_Id = t.Task_Id
              WHERE td.Project_Id = :projectId
              ORDER BY td.Id DESC`,
             {
@@ -537,9 +557,9 @@ export const getTaskDetailsBySchedule = async (req: Request, res: Response) => {
                 t.Task_Name,
                 t.Task_Desc,
                 t.Task_Type_Id
-             FROM tbl_Task_Details td
-             LEFT JOIN tbl_Project_Schedule ps ON td.Task_Id = ps.Task_Id
-             LEFT JOIN tbl_Task t ON td.Task_Id = t.Task_Id
+             FROM tbl_Task_Details td WITH (NOLOCK)
+             LEFT JOIN tbl_Project_Schedule ps WITH (NOLOCK) ON ps.Sch_Id = td.Sch_Id
+             LEFT JOIN tbl_Task t WITH (NOLOCK) ON td.Task_Id = t.Task_Id
              WHERE td.Sch_Id = :schId
              ORDER BY td.Id DESC`,
             {
@@ -595,9 +615,9 @@ export const getTaskDetailsByTask = async (req: Request, res: Response) => {
                 t.Task_Name,
                 t.Task_Desc,
                 t.Task_Type_Id
-             FROM tbl_Task_Details td
-             LEFT JOIN tbl_Project_Schedule ps ON td.Task_Id = ps.Task_Id
-             LEFT JOIN tbl_Task t ON td.Task_Id = t.Task_Id
+             FROM tbl_Task_Details td WITH (NOLOCK)
+             LEFT JOIN tbl_Project_Schedule ps WITH (NOLOCK) ON ps.Sch_Id = td.Sch_Id
+             LEFT JOIN tbl_Task t WITH (NOLOCK) ON td.Task_Id = t.Task_Id
              WHERE td.Task_Id = :taskId
              ORDER BY td.Id DESC`,
             {
@@ -653,9 +673,9 @@ export const getTaskDetailsByEmployee = async (req: Request, res: Response) => {
                 t.Task_Name,
                 t.Task_Desc,
                 t.Task_Type_Id
-             FROM tbl_Task_Details td
-             LEFT JOIN tbl_Project_Schedule ps ON td.Task_Id = ps.Task_Id
-             LEFT JOIN tbl_Task t ON td.Task_Id = t.Task_Id
+             FROM tbl_Task_Details td WITH (NOLOCK)
+             LEFT JOIN tbl_Project_Schedule ps WITH (NOLOCK) ON ps.Sch_Id = td.Sch_Id
+             LEFT JOIN tbl_Task t WITH (NOLOCK) ON td.Task_Id = t.Task_Id
              WHERE td.Emp_Id = :empId
              ORDER BY td.Id DESC`,
             {
@@ -754,9 +774,9 @@ export const getTaskDetailsWithFilters = async (req: Request, res: Response) => 
                 t.Task_Name,
                 t.Task_Desc,
                 t.Task_Type_Id
-             FROM tbl_Task_Details td
-             LEFT JOIN tbl_Project_Schedule ps ON td.Task_Id = ps.Task_Id
-             LEFT JOIN tbl_Task t ON td.Task_Id = t.Task_Id
+             FROM tbl_Task_Details td WITH (NOLOCK)
+             LEFT JOIN tbl_Project_Schedule ps WITH (NOLOCK) ON ps.Sch_Id = td.Sch_Id
+             LEFT JOIN tbl_Task t WITH (NOLOCK) ON td.Task_Id = t.Task_Id
              WHERE ${whereClause}
              ORDER BY ${sortBy} ${sortOrder}`,
             {
@@ -874,9 +894,9 @@ export const updateTaskDetail = async (req: Request, res: Response) => {
                 t.Task_Name,
                 t.Task_Desc,
                 t.Task_Type_Id
-             FROM tbl_Task_Details td
-             LEFT JOIN tbl_Project_Schedule ps ON td.Task_Id = ps.Task_Id
-             LEFT JOIN tbl_Task t ON td.Task_Id = t.Task_Id
+             FROM tbl_Task_Details td WITH (NOLOCK)
+             LEFT JOIN tbl_Project_Schedule ps WITH (NOLOCK) ON ps.Sch_Id = td.Sch_Id
+             LEFT JOIN tbl_Task t WITH (NOLOCK) ON td.Task_Id = t.Task_Id
              WHERE td.Id = :id`,
             {
                 replacements: { id },
@@ -1194,7 +1214,30 @@ export const createTaskDetailsRaw = async (req: Request, res: Response) => {
         const duplicateRecords: any[] = [];
         const successfulRecords: any[] = [];
 
-        // For each employee and each schedule task record, create a task detail
+        // Build in-memory lookup of remaining existing assignments (eliminates N+1 duplicate-check round-trips)
+        const deleteIdSet = new Set<number>(deleteIds);
+        const existingKeyToId = new Map<string, number>();
+        for (const row of existingAssignments) {
+            if (deleteIdSet.has(row.Id)) continue;
+            let rowDateStr = "";
+            if (typeof row.Task_Assign_dt === 'string') {
+                rowDateStr = row.Task_Assign_dt.substring(0, 10);
+            } else if (row.Task_Assign_dt) {
+                rowDateStr = new Date(row.Task_Assign_dt).toISOString().substring(0, 10);
+            }
+            if (rowDateStr) {
+                existingKeyToId.set(`${Number(row.Emp_Id)}_${rowDateStr}`, row.Id);
+            }
+        }
+
+        // Collect rows to insert and detect duplicates in-memory
+        const rowsToInsert: Array<{
+            anNo: number;
+            empId: number;
+            recordDateStr: string;
+            taskRecord: ScheduleTaskData;
+        }> = [];
+
         for (let i = 0; i < Emp_Ids.length; i++) {
             const currentEmpId = Emp_Ids[i];
             let empScheduleTaskData = scheduleTaskData;
@@ -1222,71 +1265,72 @@ export const createTaskDetailsRaw = async (req: Request, res: Response) => {
                     ? twd.substring(0, 10)
                     : new Date(twd).toISOString().substring(0, 10);
 
-                // Check if duplicate exists for Sch_Id, Emp_Id, Task_Id and Task_Assign_dt (date only)
-                const checkDuplicate: any[] = await companyDB.query(
-                    `SELECT Id FROM tbl_Task_Details 
-                     WHERE Sch_Id = :schId 
-                       AND Emp_Id = :empId 
-                       AND Task_Id = :taskId
-                       AND Task_Assign_dt >= CAST(:taskAssignDt AS DATETIME)
-                   AND Task_Assign_dt < DATEADD(day, 1, CAST(:taskAssignDt AS DATETIME))`,
-                    {
-                        replacements: {
-                            schId: Sch_Id,
-                            empId: currentEmpId,
-                            taskId: Task_Id,
-                            taskAssignDt: recordDateStr
-                        },
-                        transaction,
-                        type: 'SELECT'
-                    }
-                );
-
-                if (checkDuplicate && checkDuplicate.length > 0) {
-                    // Record duplicate found - skip insertion
+                const dupKey = `${Number(currentEmpId)}_${recordDateStr}`;
+                if (existingKeyToId.has(dupKey)) {
                     duplicateRecords.push({
-                        employeeId: Emp_Ids[i],
+                        employeeId: currentEmpId,
                         scheduleDate: taskRecord.Task_Work_Date,
-                        existingId: checkDuplicate[0].Id
+                        existingId: existingKeyToId.get(dupKey)
                     });
                     continue;
                 }
 
-                // Insert new record if no duplicate found
-                await companyDB.query(
-                    `INSERT INTO tbl_Task_Details
-                    (AN_No, Project_Id, Sch_Id, Task_Levl_Id, Task_Id, Assigned_Emp_Id, Emp_Id, 
-                     Task_Assign_dt, Sch_Time, EN_Time, Ord_By, Invovled_Stat)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                    {
-                        replacements: [
-                            nextANNo,
-                            Project_Id,
-                            Sch_Id,
-                            Task_Levl_Id || null,
-                            Task_Id,
-                            Assigned_Emp_Id || null,
-                            Emp_Ids[i],
-                            recordDateStr,
-                            taskRecord.Task_Start_Time,
-                            taskRecord.Task_End_Time,
-                            Ord_By || null,
-                            Invovled_Stat || null
-                        ],
-                        transaction,
-                        type: 'INSERT'
-                    }
-                );
+                // Mark as seen so duplicate dates in the same payload are also skipped
+                existingKeyToId.set(dupKey, -1);
 
+                rowsToInsert.push({
+                    anNo: nextANNo,
+                    empId: currentEmpId,
+                    recordDateStr,
+                    taskRecord
+                });
                 insertedAN_NoValues.push(nextANNo);
                 successfulRecords.push({
-                    employeeId: Emp_Ids[i],
+                    employeeId: currentEmpId,
                     scheduleDate: taskRecord.Task_Work_Date,
                     anNo: nextANNo
                 });
                 totalRecordsCreated++;
                 nextANNo++;
             }
+        }
+
+        // Batch INSERT in chunks (12 params/row -> 150 rows/chunk stays safely under SQL Server's 2100 param limit)
+        const INSERT_CHUNK_SIZE = 150;
+        for (let offset = 0; offset < rowsToInsert.length; offset += INSERT_CHUNK_SIZE) {
+            const chunk = rowsToInsert.slice(offset, offset + INSERT_CHUNK_SIZE);
+            const valueTuples: string[] = [];
+            const batchReplacements: any[] = [];
+
+            for (const item of chunk) {
+                valueTuples.push('(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+                batchReplacements.push(
+                    item.anNo,
+                    Project_Id,
+                    Sch_Id,
+                    Task_Levl_Id || null,
+                    Task_Id,
+                    Assigned_Emp_Id || null,
+                    item.empId,
+                    item.recordDateStr,
+                    item.taskRecord.Task_Start_Time,
+                    item.taskRecord.Task_End_Time,
+                    Ord_By || null,
+                    Invovled_Stat || null
+                );
+            }
+
+            await companyDB.query(
+                `INSERT INTO tbl_Task_Details
+                (AN_No, Project_Id, Sch_Id, Task_Levl_Id, Task_Id, Assigned_Emp_Id, Emp_Id, 
+                 Task_Assign_dt, Sch_Time, EN_Time, Ord_By, Invovled_Stat)
+                VALUES ${valueTuples.join(', ')}`,
+                {
+                    replacements: batchReplacements,
+                    transaction,
+                    type: 'INSERT'
+                }
+            );
         }
 
         await transaction.commit();
@@ -1478,6 +1522,31 @@ export const updateTaskDetailsBulk = async (req: Request, res: Response) => {
             );
         }
 
+        // Fetch all existing dates for (Sch_Id, Emp_Id) once to avoid N+1 duplicate checks
+        const existingEmpSchRows: any[] = await companyDB.query(
+            `SELECT Id, Task_Assign_dt FROM tbl_Task_Details WITH (NOLOCK)
+             WHERE Sch_Id = :schId AND Emp_Id = :empId`,
+            {
+                replacements: { schId, empId },
+                transaction,
+                type: 'SELECT'
+            }
+        );
+        const existingEmpSchDatesMap = new Map<string, number>();
+        for (const r of existingEmpSchRows) {
+            if (!r.Task_Assign_dt) continue;
+            const dk = typeof r.Task_Assign_dt === 'string'
+                ? r.Task_Assign_dt.substring(0, 10)
+                : new Date(r.Task_Assign_dt).toISOString().split('T')[0];
+            existingEmpSchDatesMap.set(dk, r.Id);
+        }
+
+        const bulkRowsToInsert: Array<{
+            anNo: number;
+            recordDate: string;
+            taskRecord: ScheduleTaskData;
+        }> = [];
+
         // Insert or update records
         for (let j = 0; j < scheduleTaskData.length; j++) {
             const taskRecord = scheduleTaskData[j] as ScheduleTaskData;
@@ -1508,55 +1577,21 @@ export const updateTaskDetailsBulk = async (req: Request, res: Response) => {
                     id: existingDatesMap.get(recordDate)
                 });
             } else {
-                // Check for duplicate with same Sch_Id, Emp_Id, Task_Assign_dt
-                const checkDuplicate: any[] = await companyDB.query(
-                    `SELECT Id FROM tbl_Task_Details 
-                     WHERE Sch_Id = :schId 
-                       AND Emp_Id = :empId 
-                       AND Task_Assign_dt >= CAST(:taskAssignDt AS DATETIME)
-                   AND Task_Assign_dt < DATEADD(day, 1, CAST(:taskAssignDt AS DATETIME))`,
-                    {
-                        replacements: {
-                            schId,
-                            empId,
-                            taskAssignDt: recordDate
-                        },
-                        transaction,
-                        type: 'SELECT'
-                    }
-                );
-
-                if (checkDuplicate && checkDuplicate.length > 0) {
+                // Check for duplicate with same Sch_Id, Emp_Id, Task_Assign_dt in-memory
+                if (existingEmpSchDatesMap.has(recordDate)) {
                     duplicateRecords.push({
                         scheduleDate: taskRecord.Task_Work_Date,
-                        existingId: checkDuplicate[0].Id
+                        existingId: existingEmpSchDatesMap.get(recordDate)
                     });
                     continue;
                 }
 
-                // Insert new record
-                await companyDB.query(
-                    `INSERT INTO tbl_Task_Details
-                    (AN_No, Project_Id, Sch_Id, Task_Id, Emp_Id, Task_Assign_dt, Sch_Time, EN_Time, Ord_By, Invovled_Stat)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                    {
-                        replacements: [
-                            nextANNo,
-                            projectId,
-                            schId,
-                            taskId,
-                            empId,
-                            recordDate,
-                            taskRecord.Task_Start_Time,
-                            taskRecord.Task_End_Time,
-                            Ord_By || null,
-                            Invovled_Stat || null
-                        ],
-                        transaction,
-                        type: 'INSERT'
-                    }
-                );
-
+                existingEmpSchDatesMap.set(recordDate, -1);
+                bulkRowsToInsert.push({
+                    anNo: nextANNo,
+                    recordDate,
+                    taskRecord
+                });
                 insertedAN_NoValues.push(nextANNo);
                 updatedRecords.push({
                     scheduleDate: taskRecord.Task_Work_Date,
@@ -1565,6 +1600,41 @@ export const updateTaskDetailsBulk = async (req: Request, res: Response) => {
                 });
                 nextANNo++;
             }
+        }
+
+        // Batch INSERT new records in chunks (10 params/row -> 180 rows/chunk safely under 2100 param limit)
+        const BULK_INSERT_CHUNK_SIZE = 180;
+        for (let offset = 0; offset < bulkRowsToInsert.length; offset += BULK_INSERT_CHUNK_SIZE) {
+            const chunk = bulkRowsToInsert.slice(offset, offset + BULK_INSERT_CHUNK_SIZE);
+            const valueTuples: string[] = [];
+            const batchReplacements: any[] = [];
+
+            for (const item of chunk) {
+                valueTuples.push('(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+                batchReplacements.push(
+                    item.anNo,
+                    projectId,
+                    schId,
+                    taskId,
+                    empId,
+                    item.recordDate,
+                    item.taskRecord.Task_Start_Time,
+                    item.taskRecord.Task_End_Time,
+                    Ord_By || null,
+                    Invovled_Stat || null
+                );
+            }
+
+            await companyDB.query(
+                `INSERT INTO tbl_Task_Details
+                (AN_No, Project_Id, Sch_Id, Task_Id, Emp_Id, Task_Assign_dt, Sch_Time, EN_Time, Ord_By, Invovled_Stat)
+                VALUES ${valueTuples.join(', ')}`,
+                {
+                    replacements: batchReplacements,
+                    transaction,
+                    type: 'INSERT'
+                }
+            );
         }
 
         await transaction.commit();
