@@ -10,9 +10,9 @@ import {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 const formatDateToString = (date: Date): string => {
-    const year  = date.getFullYear();
+    const year = date.getFullYear();
     const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day   = String(date.getDate()).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
 };
 
@@ -38,17 +38,17 @@ const getEmployeeForUser = async (
         (req as any).localUserId != null
             ? Number((req as any).localUserId)
             : (req as any).tokenSession?.localUserId != null
-            ? Number((req as any).tokenSession.localUserId)
-            : null;
+                ? Number((req as any).tokenSession.localUserId)
+                : null;
     const portalLocalUserId = user.Local_User_ID != null ? Number(user.Local_User_ID) : null;
     const globalUserId =
         (req as any).userId != null
             ? Number((req as any).userId)
             : user.Global_User_ID != null
-            ? Number(user.Global_User_ID)
-            : user.UserId != null
-            ? Number(user.UserId)
-            : null;
+                ? Number(user.Global_User_ID)
+                : user.UserId != null
+                    ? Number(user.UserId)
+                    : null;
     const userName = user.UserName ? String(user.UserName).trim() : null;
     const cleanedMobile = cleanMobileNumber(userName);
     const empName = user.Name ? String(user.Name).trim() : null;
@@ -73,7 +73,7 @@ const getEmployeeForUser = async (
             if (userRows && userRows.length > 0 && userRows[0].UserId != null) {
                 companyUserId = Number(userRows[0].UserId);
             }
-        } catch {}
+        } catch { }
     }
 
     const rows = await db.query<{ Emp_Id: number; User_Mgt_Id: number; fingerPrintEmpId: string }>(
@@ -134,8 +134,8 @@ export const getFingerprintAttendance = async (req: Request, res: Response): Pro
         if (!isValidDate(FromDate as string) || !isValidDate(ToDate as string))
             return invalidInput(res, 'Invalid date format. Use YYYY-MM-DD');
 
-        const toDateObj        = new Date(ToDate as string);
-        const adjustedToDate   = new Date(toDateObj);
+        const toDateObj = new Date(ToDate as string);
+        const adjustedToDate = new Date(toDateObj);
         adjustedToDate.setDate(adjustedToDate.getDate() + 1);
         const adjustedToDateStr = adjustedToDate.toISOString();
 
@@ -188,7 +188,7 @@ export const getTodayAttendance = async (req: Request, res: Response): Promise<R
         const db = (req as any).companyDB || req.companyDB;
         if (!db) return servError(new Error('Company database connection not found'), res);
 
-        const today    = formatDateToString(new Date());
+        const today = formatDateToString(new Date());
         const tomorrow = formatDateToString(
             new Date(new Date().setDate(new Date().getDate() + 1))
         );
@@ -238,14 +238,14 @@ export const getEmployeeAttendanceSummary = async (req: Request, res: Response):
 
         if (!EmpId) return invalidInput(res, 'EmpId is required');
 
-        const yearNum  = year  ? Number(year)      : new Date().getFullYear();
+        const yearNum = year ? Number(year) : new Date().getFullYear();
         const monthNum = month ? Number(month) - 1 : new Date().getMonth();
 
         const startDate = new Date(yearNum, monthNum, 1);
-        const endDate   = new Date(yearNum, monthNum + 1, 0);
+        const endDate = new Date(yearNum, monthNum + 1, 0);
 
         const fromDateStr = formatDateToString(startDate);
-        const toDateStr   = new Date(
+        const toDateStr = new Date(
             endDate.setDate(endDate.getDate() + 1)
         ).toISOString();
 
@@ -254,21 +254,21 @@ export const getEmployeeAttendanceSummary = async (req: Request, res: Response):
         );
 
         const summary: AttendanceSummary = {
-            employeeId:           EmpId as string,
-            month:                monthNum + 1,
-            year:                 yearNum,
-            totalDays:            records.length,
-            presentDays:          records.filter(r => r.AttendanceStatus === 'P').length,
-            absentDays:           records.filter(r => r.AttendanceStatus === 'A').length,
-            leaveDays:            records.filter(r => r.AttendanceStatus === 'L').length,
-            holidayDays:          records.filter(r => r.AttendanceStatus === 'H').length,
-            defaultLeaveDays:     records.filter(r => r.AttendanceStatus === 'DL').length,
+            employeeId: EmpId as string,
+            month: monthNum + 1,
+            year: yearNum,
+            totalDays: records.length,
+            presentDays: records.filter(r => r.AttendanceStatus === 'P').length,
+            absentDays: records.filter(r => r.AttendanceStatus === 'A').length,
+            leaveDays: records.filter(r => r.AttendanceStatus === 'L').length,
+            holidayDays: records.filter(r => r.AttendanceStatus === 'H').length,
+            defaultLeaveDays: records.filter(r => r.AttendanceStatus === 'DL').length,
             attendancePercentage: records.length > 0
                 ? Number(
                     (
                         (records.filter(r => r.AttendanceStatus === 'P').length / records.length) * 100
                     ).toFixed(2)
-                  )
+                )
                 : 0,
         };
 
@@ -282,7 +282,7 @@ export const getEmployeeAttendanceSummary = async (req: Request, res: Response):
 
 export const getEmployeeAttendance = async (req: Request, res: Response): Promise<Response> => {
     try {
-        const { empId }            = req.params;
+        const { empId } = req.params;
         const { FromDate, ToDate } = req.query;
 
         if (!FromDate || !ToDate)
@@ -298,7 +298,7 @@ export const getEmployeeAttendance = async (req: Request, res: Response): Promis
 
 export const getDeviceAttendance = async (req: Request, res: Response): Promise<Response> => {
     try {
-        const { deviceId }         = req.params;
+        const { deviceId } = req.params;
         const { FromDate, ToDate } = req.query;
 
         if (!FromDate || !ToDate)
@@ -320,7 +320,7 @@ export const getAttendanceByDateRange = async (req: Request, res: Response): Pro
             return invalidInput(res, 'startDate and endDate are required');
 
         req.query.FromDate = startDate as string;
-        req.query.ToDate   = endDate   as string;
+        req.query.ToDate = endDate as string;
         return getFingerprintAttendance(req, res);
     } catch (error) {
         console.error('Error in getAttendanceByDateRange:', error);
@@ -333,10 +333,10 @@ export const getMonthlyAttendance = async (req: Request, res: Response): Promise
         const { year, month } = req.params;
 
         const startDate = new Date(Number(year), Number(month) - 1, 1);
-        const endDate   = new Date(Number(year), Number(month),     0);
+        const endDate = new Date(Number(year), Number(month), 0);
 
         req.query.FromDate = formatDateToString(startDate);
-        req.query.ToDate   = formatDateToString(endDate);
+        req.query.ToDate = formatDateToString(endDate);
         return getFingerprintAttendance(req, res);
     } catch (error) {
         console.error('Error in getMonthlyAttendance:', error);
@@ -415,15 +415,15 @@ export const getAttendanceStats = async (req: Request, res: Response): Promise<R
         );
 
         const uniqueEmployees = [...new Set(records.map(r => r.fingerPrintEmpId))].length;
-        const presentCount    = records.filter(r => r.AttendanceStatus === 'P').length;
-        const absentCount     = records.filter(r => r.AttendanceStatus === 'A').length;
-        const leaveCount      = records.filter(r => r.AttendanceStatus === 'L').length;
+        const presentCount = records.filter(r => r.AttendanceStatus === 'P').length;
+        const absentCount = records.filter(r => r.AttendanceStatus === 'A').length;
+        const leaveCount = records.filter(r => r.AttendanceStatus === 'L').length;
 
         return dataFound(res, [{
             totalEmployees: uniqueEmployees,
-            totalPresent:   presentCount,
-            totalAbsent:    absentCount,
-            totalLeave:     leaveCount,
+            totalPresent: presentCount,
+            totalAbsent: absentCount,
+            totalLeave: leaveCount,
             attendanceRate: records.length > 0
                 ? Number(((presentCount / records.length) * 100).toFixed(2))
                 : 0,
@@ -477,7 +477,7 @@ export const getDefaultLeavesByDateRange = async (req: Request, res: Response): 
              ORDER BY Date DESC, SNo DESC`,
             {
                 replacements: { FromDate, ToDate },
-                type:         QueryTypes.SELECT,
+                type: QueryTypes.SELECT,
             }
         );
 
@@ -503,7 +503,7 @@ export const getDefaultLeaveById = async (req: Request, res: Response): Promise<
              WHERE SNo = :Id`,
             {
                 replacements: { Id: id },
-                type:         QueryTypes.SELECT,
+                type: QueryTypes.SELECT,
             }
         );
 
@@ -518,10 +518,10 @@ export const getDefaultLeaveById = async (req: Request, res: Response): Promise<
 // ─── Private helpers ──────────────────────────────────────────────────────────
 
 const getSingleEmployeeAttendance = async (
-    db:       import('sequelize').Sequelize,
+    db: import('sequelize').Sequelize,
     FromDate: string,
-    ToDate:   string,
-    EmpId:    string,
+    ToDate: string,
+    EmpId: string,
 ): Promise<AttendanceResult[]> => {
 
     const query = `
@@ -638,16 +638,16 @@ const getSingleEmployeeAttendance = async (
 
     return db.query<AttendanceResult>(query, {
         replacements: { FromDate, ToDate, EmpCode: EmpId },
-        type:         QueryTypes.SELECT,
+        type: QueryTypes.SELECT,
     });
 };
 
 const getMultipleEmployeesAttendance = async (
-    db:            import('sequelize').Sequelize,
-    FromDate:      string,
-    ToDate:        string,
+    db: import('sequelize').Sequelize,
+    FromDate: string,
+    ToDate: string,
     FingerPrintId?: string,
-    UserMgtId?:    number | string,
+    UserMgtId?: number | string,
 ): Promise<AttendanceResult[]> => {
 
     let filterCondition = '';

@@ -50,10 +50,5 @@
     "ERP_LIVE_DB_PUKAL_TECH": 3,
     "ERP_LIVE_DB_PUKAL_FOODS": 4,
     "ERP_LIVE_DB_SMT_OIL": 6
-  },
-
-  "ticketingUploadUrls": [
-    "https://testticket.pukaltechnologies.in",
-    "https://ticketing.pukalerp.in"
-  ]
+  }
 }

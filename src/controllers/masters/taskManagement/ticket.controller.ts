@@ -1189,7 +1189,11 @@ export const syncTicketWorkAndStatus = async (req: any, params: TicketSyncParams
                         uTicketReq.input('UpdatedBy', sql.BigInt, updatedBy);
                         await uTicketReq.query(`
                             UPDATE ${TICKET_TABLE}
-                            SET [Status] = COALESCE(@TicketStatus, [Status]),
+                            SET [Status] = CASE 
+                                WHEN LOWER(LTRIM(RTRIM(ISNULL([Status], '')))) = 'closed' AND LOWER(LTRIM(RTRIM(ISNULL(@TicketStatus, '')))) <> 'closed' 
+                                THEN [Status] 
+                                ELSE COALESCE(@TicketStatus, [Status]) 
+                            END,
                                 [Othercompany_status] = COALESCE(@OtherCompanyStatus, [Othercompany_status]),
                                 [Updated_By] = COALESCE(@UpdatedBy, [Updated_By]),
                                 [Updated_At] = GETDATE()
@@ -1431,7 +1435,11 @@ export const updateTicketStatus = async (req: Request, res: Response) => {
                 .input("Status", sql.VarChar, effectiveStatus)
                 .query(`
                     UPDATE ${TICKET_TABLE}
-                    SET Status = @Status,
+                    SET Status = CASE 
+                        WHEN LOWER(LTRIM(RTRIM(ISNULL(Status, '')))) = 'closed' AND LOWER(LTRIM(RTRIM(@Status))) <> 'closed' 
+                        THEN Status 
+                        ELSE @Status 
+                    END,
                         Updated_At = GETDATE()
                     WHERE Id = @Id
                 `);
