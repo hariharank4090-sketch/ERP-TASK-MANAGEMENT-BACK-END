@@ -344,24 +344,66 @@ export const syncTicketScheduleStatuses = async (db: Sequelize): Promise<void> =
     try {
         await db.query(`
             IF OBJECT_ID('[dbo].[tbl_Project_Schedule]', 'U') IS NOT NULL
+               AND COL_LENGTH('[dbo].[tbl_Project_Schedule]', 'Ticket_Id') IS NOT NULL
                AND OBJECT_ID('[dbo].[tbl_Ticket_Gen_Info]', 'U') IS NOT NULL
             BEGIN
                 EXEC sp_executesql N'
                     UPDATE s
-                    SET s.[Sch_Status] = mapped.[Target_Sch_Status],
-                        s.[Sch_Comp_Date] = CASE WHEN mapped.[Target_Sch_Status] = 3 THEN ISNULL(s.[Sch_Comp_Date], GETDATE()) ELSE NULL END,
+                    SET s.[Sch_Status] = CASE 
+                            WHEN s.[Sch_Status] = 3 THEN 3
+                            ELSE mapped.[Target_Sch_Status]
+                        END,
+                        s.[Sch_Comp_Date] = CASE 
+                            WHEN mapped.[Target_Sch_Status] = 3 OR s.[Sch_Status] = 3 THEN ISNULL(s.[Sch_Comp_Date], GETDATE()) 
+                            ELSE NULL 
+                        END,
+                        s.[Update_Date] = GETDATE()
+                    FROM [dbo].[tbl_Project_Schedule] s
+                    INNER JOIN [dbo].[tbl_Ticket_Gen_Info] tk ON s.[Ticket_Id] = tk.[Id]
+                    CROSS APPLY (
+                        SELECT CASE
+                            WHEN LOWER(LTRIM(RTRIM(ISNULL(tk.[Status], '''')))) = ''closed'' THEN 3
+                            WHEN LOWER(LTRIM(RTRIM(ISNULL(tk.[Status], '''')))) = ''pending'' THEN 2
+                            WHEN LOWER(LTRIM(RTRIM(ISNULL(tk.[Status], '''')))) IN (''new'', ''assigned'', ''inprocess'', ''in progress'', ''open'') THEN 1
+                            ELSE NULL
+                        END AS [Target_Sch_Status]
+                    ) mapped
+                    WHERE s.[Sch_Del_Flag] = 0
+                      AND s.[Ticket_Id] IS NOT NULL
+                      AND s.[Ticket_Id] > 0
+                      AND mapped.[Target_Sch_Status] IS NOT NULL
+                      AND (
+                          (mapped.[Target_Sch_Status] = 3 AND (ISNULL(s.[Sch_Status], 0) <> 3 OR s.[Sch_Comp_Date] IS NULL))
+                          OR (ISNULL(s.[Sch_Status], 0) <> 3 AND ISNULL(s.[Sch_Status], 0) <> mapped.[Target_Sch_Status])
+                      );
+                ';
+            END
+
+            IF OBJECT_ID('[dbo].[tbl_Project_Schedule]', 'U') IS NOT NULL
+               AND OBJECT_ID('[dbo].[tbl_Ticket_Gen_Info]', 'U') IS NOT NULL
+            BEGIN
+                EXEC sp_executesql N'
+                    UPDATE s
+                    SET s.[Sch_Status] = CASE 
+                            WHEN s.[Sch_Status] = 3 THEN 3
+                            ELSE mapped.[Target_Sch_Status]
+                        END,
+                        s.[Sch_Comp_Date] = CASE 
+                            WHEN mapped.[Target_Sch_Status] = 3 OR s.[Sch_Status] = 3 THEN ISNULL(s.[Sch_Comp_Date], GETDATE()) 
+                            ELSE NULL 
+                        END,
                         s.[Update_Date] = GETDATE()
                     FROM [dbo].[tbl_Project_Schedule] s
                     INNER JOIN [dbo].[tbl_Ticket_Gen_Info] tk
-                        ON s.[Sch_No] LIKE ''TCK-%''
+                        ON s.[Sch_No] LIKE ''%TCK-%''
                        AND TRY_CAST(
                             REPLACE(
                                 LEFT(
-                                    SUBSTRING(s.[Sch_No], 5, 50),
+                                    SUBSTRING(s.[Sch_No], CHARINDEX(''TCK-'', s.[Sch_No]) + 4, 50),
                                     CASE
-                                        WHEN CHARINDEX(''-'', SUBSTRING(s.[Sch_No], 5, 50)) > 0
-                                        THEN CHARINDEX(''-'', SUBSTRING(s.[Sch_No], 5, 50)) - 1
-                                        ELSE LEN(SUBSTRING(s.[Sch_No], 5, 50))
+                                        WHEN CHARINDEX(''-'', SUBSTRING(s.[Sch_No], CHARINDEX(''TCK-'', s.[Sch_No]) + 4, 50)) > 0
+                                        THEN CHARINDEX(''-'', SUBSTRING(s.[Sch_No], CHARINDEX(''TCK-'', s.[Sch_No]) + 4, 50)) - 1
+                                        ELSE LEN(SUBSTRING(s.[Sch_No], CHARINDEX(''TCK-'', s.[Sch_No]) + 4, 50))
                                     END
                                 ),
                                 '' '',
@@ -378,7 +420,10 @@ export const syncTicketScheduleStatuses = async (db: Sequelize): Promise<void> =
                     ) mapped
                     WHERE s.[Sch_Del_Flag] = 0
                       AND mapped.[Target_Sch_Status] IS NOT NULL
-                      AND ISNULL(s.[Sch_Status], 0) <> mapped.[Target_Sch_Status];
+                      AND (
+                          (mapped.[Target_Sch_Status] = 3 AND (ISNULL(s.[Sch_Status], 0) <> 3 OR s.[Sch_Comp_Date] IS NULL))
+                          OR (ISNULL(s.[Sch_Status], 0) <> 3 AND ISNULL(s.[Sch_Status], 0) <> mapped.[Target_Sch_Status])
+                      );
                 ';
             END
 
@@ -388,8 +433,14 @@ export const syncTicketScheduleStatuses = async (db: Sequelize): Promise<void> =
             BEGIN
                 EXEC sp_executesql N'
                     UPDATE s
-                    SET s.[Sch_Status] = mapped.[Target_Sch_Status],
-                        s.[Sch_Comp_Date] = CASE WHEN mapped.[Target_Sch_Status] = 3 THEN ISNULL(s.[Sch_Comp_Date], GETDATE()) ELSE NULL END,
+                    SET s.[Sch_Status] = CASE 
+                            WHEN s.[Sch_Status] = 3 THEN 3
+                            ELSE mapped.[Target_Sch_Status]
+                        END,
+                        s.[Sch_Comp_Date] = CASE 
+                            WHEN mapped.[Target_Sch_Status] = 3 OR s.[Sch_Status] = 3 THEN ISNULL(s.[Sch_Comp_Date], GETDATE()) 
+                            ELSE NULL 
+                        END,
                         s.[Update_Date] = GETDATE()
                     FROM [dbo].[tbl_Project_Schedule] s
                     INNER JOIN [dbo].[tbl_Project_Ticket] pt ON pt.[Task_Id] = s.[Task_Id]
@@ -403,8 +454,12 @@ export const syncTicketScheduleStatuses = async (db: Sequelize): Promise<void> =
                         END AS [Target_Sch_Status]
                     ) mapped
                     WHERE s.[Sch_Del_Flag] = 0
+                      AND s.[Sch_No] LIKE ''%TCK-%''
                       AND mapped.[Target_Sch_Status] IS NOT NULL
-                      AND ISNULL(s.[Sch_Status], 0) <> mapped.[Target_Sch_Status];
+                      AND (
+                          (mapped.[Target_Sch_Status] = 3 AND (ISNULL(s.[Sch_Status], 0) <> 3 OR s.[Sch_Comp_Date] IS NULL))
+                          OR (ISNULL(s.[Sch_Status], 0) <> 3 AND ISNULL(s.[Sch_Status], 0) <> mapped.[Target_Sch_Status])
+                      );
                 ';
             END
 
@@ -414,8 +469,14 @@ export const syncTicketScheduleStatuses = async (db: Sequelize): Promise<void> =
             BEGIN
                 EXEC sp_executesql N'
                     UPDATE s
-                    SET s.[Sch_Status] = mapped.[Target_Sch_Status],
-                        s.[Sch_Comp_Date] = CASE WHEN mapped.[Target_Sch_Status] = 3 THEN ISNULL(s.[Sch_Comp_Date], GETDATE()) ELSE NULL END,
+                    SET s.[Sch_Status] = CASE 
+                            WHEN s.[Sch_Status] = 3 THEN 3
+                            ELSE mapped.[Target_Sch_Status]
+                        END,
+                        s.[Sch_Comp_Date] = CASE 
+                            WHEN mapped.[Target_Sch_Status] = 3 OR s.[Sch_Status] = 3 THEN ISNULL(s.[Sch_Comp_Date], GETDATE()) 
+                            ELSE NULL 
+                        END,
                         s.[Update_Date] = GETDATE()
                     FROM [dbo].[tbl_Project_Schedule] s
                     INNER JOIN [dbo].[tbl_Ticket_Alloctation] a ON a.[T_Sch_Id] = s.[Sch_Id]
@@ -429,9 +490,72 @@ export const syncTicketScheduleStatuses = async (db: Sequelize): Promise<void> =
                         END AS [Target_Sch_Status]
                     ) mapped
                     WHERE s.[Sch_Del_Flag] = 0
+                      AND s.[Sch_No] LIKE ''%TCK-%''
                       AND mapped.[Target_Sch_Status] IS NOT NULL
-                      AND ISNULL(s.[Sch_Status], 0) <> mapped.[Target_Sch_Status];
+                      AND (
+                          (mapped.[Target_Sch_Status] = 3 AND (ISNULL(s.[Sch_Status], 0) <> 3 OR s.[Sch_Comp_Date] IS NULL))
+                          OR (ISNULL(s.[Sch_Status], 0) <> 3 AND ISNULL(s.[Sch_Status], 0) <> mapped.[Target_Sch_Status])
+                      );
                 ';
+            END
+
+            IF OBJECT_ID('[dbo].[tbl_Project_Schedule]', 'U') IS NOT NULL
+               AND COL_LENGTH('[dbo].[tbl_Project_Schedule]', 'Ticket_Id') IS NOT NULL
+            BEGIN
+                IF OBJECT_ID('[dbo].[tbl_Ticket_Gen_Info]', 'U') IS NOT NULL
+                BEGIN
+                    EXEC sp_executesql N'
+                        UPDATE s
+                        SET s.[Ticket_Id] = tk.[Id]
+                        FROM [dbo].[tbl_Project_Schedule] s
+                        INNER JOIN [dbo].[tbl_Ticket_Gen_Info] tk
+                            ON s.[Sch_No] LIKE ''%TCK-%''
+                           AND TRY_CAST(
+                                REPLACE(
+                                    LEFT(
+                                        SUBSTRING(s.[Sch_No], CHARINDEX(''TCK-'', s.[Sch_No]) + 4, 50),
+                                        CASE
+                                            WHEN CHARINDEX(''-'', SUBSTRING(s.[Sch_No], CHARINDEX(''TCK-'', s.[Sch_No]) + 4, 50)) > 0
+                                            THEN CHARINDEX(''-'', SUBSTRING(s.[Sch_No], CHARINDEX(''TCK-'', s.[Sch_No]) + 4, 50)) - 1
+                                            ELSE LEN(SUBSTRING(s.[Sch_No], CHARINDEX(''TCK-'', s.[Sch_No]) + 4, 50))
+                                        END
+                                    ),
+                                    '' '',
+                                    ''''
+                                ) AS BIGINT
+                            ) = tk.[Id]
+                        WHERE s.[Sch_Del_Flag] = 0
+                          AND (s.[Ticket_Id] IS NULL OR s.[Ticket_Id] = 0);
+                    ';
+                END
+
+                IF OBJECT_ID('[dbo].[tbl_Project_Ticket]', 'U') IS NOT NULL
+                BEGIN
+                    EXEC sp_executesql N'
+                        UPDATE s
+                        SET s.[Ticket_Id] = TRY_CAST(pt.[Ticket_Id] AS BIGINT)
+                        FROM [dbo].[tbl_Project_Schedule] s
+                        INNER JOIN [dbo].[tbl_Project_Ticket] pt ON pt.[Task_Id] = s.[Task_Id]
+                        WHERE s.[Sch_Del_Flag] = 0
+                          AND s.[Sch_No] LIKE ''%TCK-%''
+                          AND (s.[Ticket_Id] IS NULL OR s.[Ticket_Id] = 0)
+                          AND pt.[Ticket_Id] IS NOT NULL;
+                    ';
+                END
+
+                IF OBJECT_ID('[dbo].[tbl_Ticket_Alloctation]', 'U') IS NOT NULL
+                BEGIN
+                    EXEC sp_executesql N'
+                        UPDATE s
+                        SET s.[Ticket_Id] = TRY_CAST(a.[Ticket_Id] AS BIGINT)
+                        FROM [dbo].[tbl_Project_Schedule] s
+                        INNER JOIN [dbo].[tbl_Ticket_Alloctation] a ON a.[T_Sch_Id] = s.[Sch_Id]
+                        WHERE s.[Sch_Del_Flag] = 0
+                          AND s.[Sch_No] LIKE ''%TCK-%''
+                          AND (s.[Ticket_Id] IS NULL OR s.[Ticket_Id] = 0)
+                          AND a.[Ticket_Id] IS NOT NULL;
+                    ';
+                END
             END
         `);
     } catch (err: any) {
@@ -528,7 +652,30 @@ export const getAllSchedules = async (req: Request, res: Response) => {
                 ) as Plan_Type,
                 pm.Project_Name, pm.Project_Id,
                 COALESCE(tc.empCount, 0) as empCount,
-                CASE WHEN COALESCE(ec.extCount, 0) > 0 THEN 1 ELSE 0 END as hasExtension
+                CASE WHEN COALESCE(ec.extCount, 0) > 0 THEN 1 ELSE 0 END as hasExtension,
+                COALESCE(
+                    s.Ticket_Id,
+                    CASE 
+                        WHEN s.Sch_No LIKE '%TCK-%' 
+                        THEN TRY_CAST(
+                            REPLACE(
+                                LEFT(
+                                    SUBSTRING(s.Sch_No, CHARINDEX('TCK-', s.Sch_No) + 4, 50),
+                                    CASE 
+                                        WHEN CHARINDEX('-', SUBSTRING(s.Sch_No, CHARINDEX('TCK-', s.Sch_No) + 4, 50)) > 0 
+                                        THEN CHARINDEX('-', SUBSTRING(s.Sch_No, CHARINDEX('TCK-', s.Sch_No) + 4, 50)) - 1 
+                                        ELSE LEN(SUBSTRING(s.Sch_No, CHARINDEX('TCK-', s.Sch_No) + 4, 50)) 
+                                    END
+                                ),
+                                ' ',
+                                ''
+                            ) AS BIGINT
+                        )
+                        ELSE NULL 
+                    END,
+                    CASE WHEN s.Sch_No LIKE '%TCK-%' THEN allocTk.Ticket_Id ELSE NULL END,
+                    CASE WHEN s.Sch_No LIKE '%TCK-%' THEN projTk.Ticket_Id ELSE NULL END
+                ) as resolvedTicketId
             FROM tbl_Project_Schedule s WITH (NOLOCK)
             LEFT JOIN tbl_Task t WITH (NOLOCK) ON s.Task_Id = t.Task_Id
             LEFT JOIN tbl_Project_Master pm WITH (NOLOCK) ON t.Project_Id = pm.Project_Id
@@ -543,6 +690,16 @@ export const getAllSchedules = async (req: Request, res: Response) => {
                 FROM tbl_Project_Schedule_Extend ec WITH (NOLOCK)
                 WHERE ec.Sch_Id = s.Sch_Id
             ) ec
+            OUTER APPLY (
+                SELECT TOP 1 TRY_CAST(a.Ticket_Id AS BIGINT) as Ticket_Id
+                FROM tbl_Ticket_Alloctation a WITH (NOLOCK)
+                WHERE a.T_Sch_Id = s.Sch_Id AND a.Ticket_Id IS NOT NULL
+            ) allocTk
+            OUTER APPLY (
+                SELECT TOP 1 TRY_CAST(pt.Ticket_Id AS BIGINT) as Ticket_Id
+                FROM tbl_Project_Ticket pt WITH (NOLOCK)
+                WHERE pt.Task_Id = s.Task_Id AND pt.Ticket_Id IS NOT NULL
+            ) projTk
             ${whereClause}
             ${orderClause}
             OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY
@@ -643,7 +800,9 @@ export const getAllSchedules = async (req: Request, res: Response) => {
                 updateBy: schedule.Update_By,
                 updateDate: schedule.Update_Date,
                 taskDates: taskDatesByScheduleId[schedule.Sch_Id] || [],
-                planDetails: planDetailsByScheduleId[schedule.Sch_Id] || []
+                planDetails: planDetailsByScheduleId[schedule.Sch_Id] || [],
+                Ticket_Id: (schedule.resolvedTicketId ?? schedule.Ticket_Id) !== null && (schedule.resolvedTicketId ?? schedule.Ticket_Id) !== undefined && (schedule.resolvedTicketId ?? schedule.Ticket_Id) !== '' && !isNaN(Number(schedule.resolvedTicketId ?? schedule.Ticket_Id)) && Number(schedule.resolvedTicketId ?? schedule.Ticket_Id) > 0 ? Number(schedule.resolvedTicketId ?? schedule.Ticket_Id) : null,
+                ticketId: (schedule.resolvedTicketId ?? schedule.Ticket_Id) !== null && (schedule.resolvedTicketId ?? schedule.Ticket_Id) !== undefined && (schedule.resolvedTicketId ?? schedule.Ticket_Id) !== '' && !isNaN(Number(schedule.resolvedTicketId ?? schedule.Ticket_Id)) && Number(schedule.resolvedTicketId ?? schedule.Ticket_Id) > 0 ? Number(schedule.resolvedTicketId ?? schedule.Ticket_Id) : null
             };
         });
 
@@ -689,11 +848,44 @@ export const getScheduleById = async (req: Request, res: Response) => {
                            ELSE CASE WHEN s.Sch_Type = 1 THEN 'Specific Day' WHEN s.Sch_Type = 2 THEN 'Time Based' ELSE 'Time Based' END
                        END
                    ) as Plan_Type,
-                   pm.Project_Name, pm.Project_Id
+                   pm.Project_Name, pm.Project_Id,
+                   COALESCE(
+                       s.Ticket_Id,
+                       CASE 
+                           WHEN s.Sch_No LIKE '%TCK-%' 
+                           THEN TRY_CAST(
+                               REPLACE(
+                                   LEFT(
+                                       SUBSTRING(s.Sch_No, CHARINDEX('TCK-', s.Sch_No) + 4, 50),
+                                       CASE 
+                                           WHEN CHARINDEX('-', SUBSTRING(s.Sch_No, CHARINDEX('TCK-', s.Sch_No) + 4, 50)) > 0 
+                                           THEN CHARINDEX('-', SUBSTRING(s.Sch_No, CHARINDEX('TCK-', s.Sch_No) + 4, 50)) - 1 
+                                           ELSE LEN(SUBSTRING(s.Sch_No, CHARINDEX('TCK-', s.Sch_No) + 4, 50)) 
+                                       END
+                                   ),
+                                   ' ',
+                                   ''
+                               ) AS BIGINT
+                           )
+                           ELSE NULL 
+                       END,
+                       CASE WHEN s.Sch_No LIKE '%TCK-%' THEN allocTk.Ticket_Id ELSE NULL END,
+                       CASE WHEN s.Sch_No LIKE '%TCK-%' THEN projTk.Ticket_Id ELSE NULL END
+                   ) as resolvedTicketId
             FROM tbl_Project_Schedule s
             LEFT JOIN tbl_Task t ON s.Task_Id = t.Task_Id
             LEFT JOIN tbl_Project_Master pm ON t.Project_Id = pm.Project_Id
             LEFT JOIN tbl_Sch_Plan p ON s.Sch_Plan_Id = p.Plan_Id
+            OUTER APPLY (
+                SELECT TOP 1 TRY_CAST(a.Ticket_Id AS BIGINT) as Ticket_Id
+                FROM tbl_Ticket_Alloctation a WITH (NOLOCK)
+                WHERE a.T_Sch_Id = s.Sch_Id AND a.Ticket_Id IS NOT NULL
+            ) allocTk
+            OUTER APPLY (
+                SELECT TOP 1 TRY_CAST(pt.Ticket_Id AS BIGINT) as Ticket_Id
+                FROM tbl_Project_Ticket pt WITH (NOLOCK)
+                WHERE pt.Task_Id = s.Task_Id AND pt.Ticket_Id IS NOT NULL
+            ) projTk
             WHERE s.Sch_Id = ? AND s.Sch_Del_Flag = 0
         `;
 
@@ -707,7 +899,10 @@ export const getScheduleById = async (req: Request, res: Response) => {
         const planDt = await db.query(planDtQuery, { replacements: [validation.data!.id], type: QueryTypes.SELECT }) as any[];
 
         const resolvedPlan = resolvePlanTypeName(rows[0].Plan_Type, rows[0].Sch_Plan_Id, rows[0].Sch_Type);
-        sentData(res, { ...rows[0], Plan_Type: resolvedPlan, planType: resolvedPlan, taskDates: details, planDetails: planDt });
+        const resolvedTicketId = (rows[0].resolvedTicketId ?? rows[0].Ticket_Id) !== null && (rows[0].resolvedTicketId ?? rows[0].Ticket_Id) !== undefined && (rows[0].resolvedTicketId ?? rows[0].Ticket_Id) !== '' && !isNaN(Number(rows[0].resolvedTicketId ?? rows[0].Ticket_Id)) && Number(rows[0].resolvedTicketId ?? rows[0].Ticket_Id) > 0
+            ? Number(rows[0].resolvedTicketId ?? rows[0].Ticket_Id)
+            : null;
+        sentData(res, { ...rows[0], Plan_Type: resolvedPlan, planType: resolvedPlan, Ticket_Id: resolvedTicketId, ticketId: resolvedTicketId, taskDates: details, planDetails: planDt });
     } catch (e) {
         console.error('Error in getScheduleById:', e);
         servError(e, res);
@@ -1058,13 +1253,23 @@ export const createSchedule = async (req: Request, res: Response) => {
         const safeEstEnd = Sch_Est_End_Time ?? null;
         const safeDuration = Task_Sch_Duaration ?? null;
         const safeEntryBy = Entry_By ?? null;
-        let safeTicketId = Ticket_Id ?? (req.body.Ticket_Id ? Number(req.body.Ticket_Id) : null);
+        const rawTicketId =
+            Ticket_Id ??
+            req.body.Ticket_Id ??
+            req.body.ticketId ??
+            req.body.TicketId ??
+            null;
+        let safeTicketId: number | null =
+            rawTicketId !== null && rawTicketId !== undefined && rawTicketId !== '' && !isNaN(Number(rawTicketId)) && Number(rawTicketId) > 0
+                ? Number(rawTicketId)
+                : null;
         if (!safeTicketId && Sch_No) {
             const m = String(Sch_No).match(/TCK-0*(\d+)/i);
             if (m && m[1]) {
                 safeTicketId = Number(m[1]);
             }
         }
+        const hasValidTicketId = safeTicketId !== null && !isNaN(Number(safeTicketId)) && Number(safeTicketId) > 0;
 
         transaction = await db.transaction();
         isTransactionActive = true;
@@ -1081,12 +1286,16 @@ export const createSchedule = async (req: Request, res: Response) => {
             const nextSchId = maxIdResult[0]?.NextId;
             if (!nextSchId) throw new Error('Failed to generate next Schedule ID');
 
-            // Auto-generate Sch_No: SCH-YYYY-MM-DD-Sch_Id
+            // Auto-generate Sch_No: preserve TCK- schedule numbers from notification page, or include TCK-XXXX when Ticket_Id is set
             const d = Sch_Date ? new Date(Sch_Date) : new Date();
             const y = d.getFullYear();
             const m = String(d.getMonth() + 1).padStart(2, '0');
             const day = String(d.getDate()).padStart(2, '0');
-            const autoSchNo = /TCK-/i.test(String(Sch_No || '')) ? `${String(Sch_No).trim().slice(0, 35)}-${nextSchId}` : `SCH-${y}-${m}-${day}-${nextSchId}`;
+            const autoSchNo = /TCK-/i.test(String(Sch_No || ''))
+                ? `${String(Sch_No).trim().slice(0, 35)}-${nextSchId}`
+                : (hasValidTicketId
+                    ? `SCH-${y}-TCK-${String(safeTicketId).padStart(4, '0')}-${nextSchId}`
+                    : `SCH-${y}-${m}-${day}-${nextSchId}`);
 
             const Sch_First_Start_Date = validation.data!.Sch_First_Start_Date || Sch_Start_Date;
             const Sch_First_End_Date = validation.data!.Sch_First_End_Date || Sch_End_Date;
@@ -1098,7 +1307,8 @@ export const createSchedule = async (req: Request, res: Response) => {
             ) as any[];
             const hasTicketIdCol = colCheck && colCheck.length > 0;
 
-            if (hasTicketIdCol) {
+            // Only save Ticket_Id column when a valid positive Ticket_Id is provided (e.g. notification page ticket schedule)
+            if (hasTicketIdCol && hasValidTicketId) {
                 await db.query(
                     `INSERT INTO tbl_Project_Schedule
                      (Sch_Id, Sch_No, Sch_Date, Task_Id, Task_Type_Id, Sch_Plan_Id,
@@ -1127,7 +1337,7 @@ export const createSchedule = async (req: Request, res: Response) => {
                             Sch_Status,
                             safeEntryBy,
                             Sch_Status,
-                            safeTicketId
+                            Number(safeTicketId)
                         ],
                         type: QueryTypes.INSERT,
                         transaction
@@ -1250,8 +1460,14 @@ export const createSchedule = async (req: Request, res: Response) => {
             invalidateScheduleCache();
 
             const createdPlan = resolvePlanTypeName(data[0]?.Plan_Type, data[0]?.Sch_Plan_Id, data[0]?.Sch_Type);
+            const createdTicketId =
+                data[0]?.Ticket_Id !== null && data[0]?.Ticket_Id !== undefined && data[0]?.Ticket_Id !== '' && !isNaN(Number(data[0].Ticket_Id)) && Number(data[0].Ticket_Id) > 0
+                    ? Number(data[0].Ticket_Id)
+                    : (hasValidTicketId ? Number(safeTicketId) : null);
             return created(res, {
                 ...data[0],
+                Ticket_Id: createdTicketId,
+                ticketId: createdTicketId,
                 Plan_Type: createdPlan,
                 planType: createdPlan,
                 taskDates: taskDatesResult,
@@ -1415,26 +1631,71 @@ export const updateSchedule = async (req: Request, res: Response) => {
                 updateValues.push(updateData.Sch_Status);
 
                 // If setting status to 3 (completed), set completion date
-                if (updateData.Sch_Status === 3) {
-                    updateFields.push('Sch_Comp_Date = GETDATE()');
+                if (Number(updateData.Sch_Status) === 3) {
+                    if (updateData.Sch_Comp_Date !== undefined && updateData.Sch_Comp_Date !== null) {
+                        updateFields.push('Sch_Comp_Date = ?');
+                        updateValues.push(formatDateForSQL(updateData.Sch_Comp_Date));
+                    } else {
+                        updateFields.push('Sch_Comp_Date = ISNULL(Sch_Comp_Date, GETDATE())');
+                    }
                 }
                 // If changing from completed to another status, clear completion date
-                else if (currentStatus === 3 && updateData.Sch_Status !== 3) {
+                else if (Number(currentStatus) === 3 && Number(updateData.Sch_Status) !== 3) {
                     updateFields.push('Sch_Comp_Date = NULL');
                 }
+            } else if (updateData.Sch_Comp_Date !== undefined) {
+                updateFields.push('Sch_Comp_Date = ?');
+                updateValues.push(updateData.Sch_Comp_Date ? formatDateForSQL(updateData.Sch_Comp_Date) : null);
             }
 
             if (updateData.Update_By !== undefined) { updateFields.push('Update_By = ?'); updateValues.push(updateData.Update_By); }
 
             const ticketIdToUpdate = updateData.Ticket_Id !== undefined ? updateData.Ticket_Id : (req.body as any).Ticket_Id;
-            if (ticketIdToUpdate !== undefined) {
-                const colCheck = await db.query(
-                    `SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('tbl_Project_Schedule') AND name = 'Ticket_Id'`,
-                    { type: QueryTypes.SELECT, transaction }
-                ) as any[];
-                if (colCheck && colCheck.length > 0) {
+            const colCheck = await db.query(
+                `SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('tbl_Project_Schedule') AND name = 'Ticket_Id'`,
+                { type: QueryTypes.SELECT, transaction }
+            ) as any[];
+            if (colCheck && colCheck.length > 0) {
+                if (ticketIdToUpdate !== undefined) {
                     updateFields.push('Ticket_Id = ?');
-                    updateValues.push(ticketIdToUpdate ? Number(ticketIdToUpdate) : null);
+                    updateValues.push(ticketIdToUpdate !== null && !isNaN(Number(ticketIdToUpdate)) && Number(ticketIdToUpdate) > 0 ? Number(ticketIdToUpdate) : null);
+                } else {
+                    const currTk = await db.query(
+                        `SELECT Ticket_Id, Sch_No, Task_Id FROM tbl_Project_Schedule WHERE Sch_Id = ?`,
+                        { replacements: [scheduleId], type: QueryTypes.SELECT, transaction }
+                    ) as any[];
+                    if (currTk?.[0] && (currTk[0].Ticket_Id === null || currTk[0].Ticket_Id === undefined)) {
+                        let resolvedTkId: number | null = null;
+                        const schNo = String(updateData.Sch_No || currTk[0].Sch_No || '').trim();
+                        if (/TCK-/i.test(schNo)) {
+                            const tckMatch = schNo.match(/TCK-0*(\d+)/i);
+                            if (tckMatch?.[1]) {
+                                resolvedTkId = Number(tckMatch[1]);
+                            } else {
+                                const taskId = updateData.Task_Id || currTk[0].Task_Id;
+                                if (taskId) {
+                                    const ptRow = await db.query(
+                                        `IF OBJECT_ID('tbl_Project_Ticket', 'U') IS NOT NULL
+                                         SELECT TOP 1 Ticket_Id FROM tbl_Project_Ticket WHERE Task_Id = ?`,
+                                        { replacements: [taskId], type: QueryTypes.SELECT, transaction }
+                                    ) as any[];
+                                    if (ptRow?.[0]?.Ticket_Id) resolvedTkId = Number(ptRow[0].Ticket_Id);
+                                }
+                                if (!resolvedTkId) {
+                                    const allocRow = await db.query(
+                                        `IF OBJECT_ID('tbl_Ticket_Alloctation', 'U') IS NOT NULL
+                                         SELECT TOP 1 Ticket_Id FROM tbl_Ticket_Alloctation WHERE T_Sch_Id = ?`,
+                                        { replacements: [scheduleId], type: QueryTypes.SELECT, transaction }
+                                    ) as any[];
+                                    if (allocRow?.[0]?.Ticket_Id) resolvedTkId = Number(allocRow[0].Ticket_Id);
+                                }
+                            }
+                        }
+                        if (resolvedTkId && !isNaN(resolvedTkId) && resolvedTkId > 0) {
+                            updateFields.push('Ticket_Id = ?');
+                            updateValues.push(resolvedTkId);
+                        }
+                    }
                 }
             }
 
@@ -1692,18 +1953,38 @@ export const updateScheduleStatus = async (req: Request, res: Response) => {
 
         // Get current status to determine if completion date should be cleared
         const currentRecord = await db.query(
-            `SELECT Sch_Status FROM tbl_Project_Schedule WHERE Sch_Id = ? AND Sch_Del_Flag = 0`,
+            `SELECT Sch_Status, Ticket_Id FROM tbl_Project_Schedule WHERE Sch_Id = ? AND Sch_Del_Flag = 0`,
             { replacements: [scheduleId], type: QueryTypes.SELECT }
         ) as any[];
 
         const currentStatus = currentRecord[0]?.Sch_Status;
+        const ticketId = currentRecord[0]?.Ticket_Id;
+
+        // If the schedule is already completed (status = 3) and linked ticket is closed, prevent downgrading
+        if (Number(currentStatus) === 3 && Number(status) !== 3 && ticketId) {
+            try {
+                const tkRes = await db.query(
+                    `SELECT Status FROM tbl_Ticket_Gen_Info WHERE Id = ?`,
+                    { replacements: [ticketId], type: QueryTypes.SELECT }
+                ) as any[];
+                if (tkRes?.[0]?.Status && String(tkRes[0].Status).trim().toLowerCase() === 'closed') {
+                    return res.status(200).json({
+                        success: true,
+                        message: 'Ticket is closed; schedule remains completed.',
+                        data: currentRecord[0]
+                    });
+                }
+            } catch {
+                // proceed if lookup is unavailable
+            }
+        }
 
         // Build the update query with completion date logic
         let compDateUpdate = '';
-        if (status === 3) {
+        if (Number(status) === 3) {
             // Setting to completed
-            compDateUpdate = ', Sch_Comp_Date = GETDATE()';
-        } else if (currentStatus === 3 && status !== 3) {
+            compDateUpdate = ', Sch_Comp_Date = ISNULL(Sch_Comp_Date, GETDATE())';
+        } else if (Number(currentStatus) === 3 && Number(status) !== 3) {
             // Changing from completed to another status
             compDateUpdate = ', Sch_Comp_Date = NULL';
         }

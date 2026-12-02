@@ -719,9 +719,12 @@ export const createTask = async (req: Request, res: Response) => {
         });
 
         if (existingTask) {
+            const formattedExisting = formatTaskForResponse(existingTask);
             return res.status(409).json({
                 success: false,
-                message: 'Task with this name already exists in the selected group'
+                message: 'Task with this name already exists in the selected group',
+                data: [formattedExisting],
+                Task_Id: existingTask.Task_Id
             });
         }
 
@@ -739,15 +742,75 @@ export const createTask = async (req: Request, res: Response) => {
             Entry_Date: new Date()
         };
 
+        // Determine Task_Id if not provided or if column is not identity
+        if (!finalTaskData.Task_Id) {
+            try {
+                const sequelize = (req as any).companyDB;
+                if (sequelize) {
+                    let isIdentity = false;
+                    try {
+                        const identityRows: any = await sequelize.query(
+                            `SELECT COLUMNPROPERTY(OBJECT_ID('tbl_Task'), 'Task_Id', 'IsIdentity') AS isIdentity`,
+                            { type: QueryTypes.SELECT }
+                        );
+                        isIdentity = Boolean(
+                            identityRows && (
+                                identityRows.isIdentity === 1 || 
+                                identityRows[0]?.isIdentity === 1 ||
+                                identityRows[0]?.ISIDENTITY === 1
+                            )
+                        );
+                    } catch {
+                        isIdentity = false;
+                    }
+
+                    if (!isIdentity) {
+                        let nextTaskId = 1;
+                        try {
+                            const maxResult: any = await sequelize.query(
+                                `SELECT ISNULL(MAX(Task_Id), 0) + 1 AS NextTaskId FROM tbl_Task WITH (UPDLOCK, HOLDLOCK)`,
+                                { type: QueryTypes.SELECT }
+                            );
+                            nextTaskId = Number(
+                                maxResult?.[0]?.NextTaskId ?? 
+                                maxResult?.[0]?.nextTaskId ?? 
+                                1
+                            );
+                        } catch {
+                            const maxResult: any = await sequelize.query(
+                                `SELECT ISNULL(MAX(Task_Id), 0) + 1 AS NextTaskId FROM tbl_Task`,
+                                { type: QueryTypes.SELECT }
+                            );
+                            nextTaskId = Number(
+                                maxResult?.[0]?.NextTaskId ?? 
+                                maxResult?.[0]?.nextTaskId ?? 
+                                1
+                            );
+                        }
+                        if (nextTaskId > 0) {
+                            finalTaskData.Task_Id = nextTaskId;
+                        }
+                    }
+                }
+            } catch (idErr) {
+                console.error('Error generating next Task_Id:', idErr);
+            }
+        }
+
         const task = await Task.create(finalTaskData);
         
         // Format task for response
         const formattedTask = formatTaskForResponse(task);
+        if (formattedTask && !formattedTask.Task_Id && finalTaskData.Task_Id) {
+            formattedTask.Task_Id = finalTaskData.Task_Id;
+        }
         
         return created(res, {
+            ...formattedTask,
             success: true,
             message: 'Task created successfully',
-            data: formattedTask
+            data: formattedTask,
+            Task_Id: formattedTask?.Task_Id || finalTaskData.Task_Id
         });
 
     } catch (error: any) {

@@ -425,7 +425,7 @@ const insertNewWork = async (
             workDone: data.Work_Done || null,
             startTime: data.Start_Time || null,
             endTime: data.End_Time || null,
-            totMinutes: data.Tot_Minutes || null,
+            totMinutes: data.Tot_Minutes ?? null,
             workStatus: data.Work_Status || 1,
             entryBy: data.Entry_By || null,
             processId: data.Process_Id || null

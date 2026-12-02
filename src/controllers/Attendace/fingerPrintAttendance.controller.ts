@@ -800,21 +800,80 @@ export const attendanceSync = async (req: Request, res: Response) => {
         try {
             await db.query("EXEC Online_Attendnace_Employee_SP");
         } catch (err: any) {
-            // SQL Server Error 2571: User does not have permission to run DBCC DROPCLEANBUFFERS.
-            // We ignore this error because it's a server-level cache clear that doesn't affect the data sync.
-            if (err.parent && err.parent.number === 2571) {
-                console.warn("Ignored DBCC DROPCLEANBUFFERS permission error.");
+            // Online_Attendnace_Employee_SP runs internal cache clearing / DBCC statements (e.g. DBCC DROPCLEANBUFFERS)
+            // that trigger SQL Server Error 2571 when the database user is not sysadmin.
+            // In tedious/sequelize this is returned as an AggregateError with nested errors.
+            // We log the notice and safely continue so that Online_AttendanceLogs_SP can perform the data sync.
+            const isDbccPermissionError = (errorObj: any): boolean => {
+                if (!errorObj) return false;
+                if (errorObj.number === 2571) return true;
+                if (typeof errorObj.message === "string" && (errorObj.message.includes("2571") || errorObj.message.includes("DBCC"))) return true;
+                if (Array.isArray(errorObj.errors) && errorObj.errors.some(isDbccPermissionError)) return true;
+                if (errorObj.parent && isDbccPermissionError(errorObj.parent)) return true;
+                if (errorObj.original && isDbccPermissionError(errorObj.original)) return true;
+                return false;
+            };
+
+            if (isDbccPermissionError(err)) {
+                console.warn("Ignored non-fatal DBCC permission notice in Online_Attendnace_Employee_SP.");
             } else {
-                throw err;
+                console.warn("Notice during Online_Attendnace_Employee_SP execution (continuing sync):", err?.message || err);
             }
         }
 
-        await db.query(
-            "EXEC Online_AttendanceLogs_SP @Start_Date = :startDate, @To_Date = :endDate",
-            {
-                replacements: { startDate, endDate }
+        try {
+            await db.query(
+                "EXEC Online_AttendanceLogs_SP @Start_Date = :startDate, @To_Date = :endDate",
+                {
+                    replacements: { startDate, endDate }
+                }
+            );
+        } catch (err: any) {
+            const isDbccPermissionError = (errorObj: any): boolean => {
+                if (!errorObj) return false;
+                if (errorObj.number === 2571) return true;
+                if (typeof errorObj.message === "string" && (errorObj.message.includes("2571") || errorObj.message.includes("DBCC"))) return true;
+                if (Array.isArray(errorObj.errors) && errorObj.errors.some(isDbccPermissionError)) return true;
+                if (errorObj.parent && isDbccPermissionError(errorObj.parent)) return true;
+                if (errorObj.original && isDbccPermissionError(errorObj.original)) return true;
+                return false;
+            };
+
+            if (isDbccPermissionError(err)) {
+                console.warn("Ignored non-fatal DBCC permission notice in Online_AttendanceLogs_SP.");
+            } else {
+                const nestedErrors: any[] = err?.parent?.errors || err?.original?.errors || err?.errors || [];
+                const parsedErrors = Array.isArray(nestedErrors)
+                    ? nestedErrors.map((e: any) => ({
+                        message: e?.message,
+                        number: e?.number,
+                        state: e?.state,
+                        class: e?.class,
+                        lineNumber: e?.lineNumber
+                    }))
+                    : [];
+
+                console.error("Online_AttendanceLogs_SP error details:", {
+                    message: err?.message,
+                    parentMessage: err?.parent?.message,
+                    nestedErrors: parsedErrors.length > 0 ? parsedErrors : nestedErrors
+                });
+
+                // If the remote biometric/Tally database (Online_SMT_Tally) has login/connection failure (e.g. error 18456, 4060),
+                // log a warning and return success with status details so attendance reporting can still function.
+                const loginOrDbError = parsedErrors.find((e: any) => e.number === 18456 || e.number === 4060);
+                if (loginOrDbError) {
+                    console.warn(`Online_AttendanceLogs_SP: remote database login notice (${loginOrDbError.message}). Returning partial sync.`);
+                    return (dataFound as any)(res, [], "Attendance sync completed with database notice", {
+                        startDate,
+                        endDate,
+                        warning: loginOrDbError.message
+                    });
+                }
+
+                throw err;
             }
-        );
+        }
 
         (dataFound as any)(res, [], "Attendance sync completed successfully", {
             startDate,

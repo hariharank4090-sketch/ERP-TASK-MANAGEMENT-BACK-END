@@ -3,7 +3,7 @@
     {
       "id": 1,
       "name": "SM TRADERS",
-      "host": "122.165.240.65\\SQL_2019,1435",
+      "host": "49.207.181.18\\SQL_2019,1435",
       "user": "smtuser",
       "password": "sas",
       "database": "ERP_LIVE_DB_SMT"

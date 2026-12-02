@@ -24,6 +24,7 @@ export const ScheduleCreateSchema = z.object({
     Task_Sch_Duaration: z.number().nullable(),
     Sch_Status: z.number().int().min(0).max(4).default(1),
     Entry_By: z.number().int().positive('Entry user is required'),
+    Sch_Comp_Date: z.union([z.string(), z.date(), z.null()]).optional().transform(val => val ? new Date(val) : null),
 
     planDetails: z.object({
         Plan_Month: z.union([z.number().int().min(0).max(12), z.null()]).optional(),
@@ -32,7 +33,7 @@ export const ScheduleCreateSchema = z.object({
 
     selectedDays: z.array(z.number().int()).optional().default([]),
     specificDates: z.array(z.string()).optional().default([]),
-    Ticket_Id: z.union([z.number().int(), z.string(), z.null()]).optional().transform(val => (val !== undefined && val !== null && val !== '') ? Number(val) : null)
+    Ticket_Id: z.union([z.number().int(), z.string(), z.null()]).optional().transform(val => (val !== undefined && val !== null && val !== '') ? Number(val) : (val === undefined ? undefined : null))
 }).superRefine((data, ctx) => {
     // Basic date range validation: end must not be before start
     if (data.Sch_Start_Date && data.Sch_End_Date) {
@@ -126,6 +127,7 @@ export const ScheduleUpdateSchema = z.object({
     Sch_Est_End_Time: z.string().nullable().optional(),
     Task_Sch_Duaration: z.number().nullable().optional(),
     Sch_Status: z.number().int().min(0).max(4).optional(),
+    Sch_Comp_Date: z.union([z.string(), z.date(), z.null()]).optional().transform(val => val ? new Date(val) : null),
     Update_By: z.number().int().positive('Update user is required'),
     planDetails: z.object({
         Plan_Month: z.union([z.number().int().min(0).max(12), z.null()]).optional(),
@@ -134,7 +136,7 @@ export const ScheduleUpdateSchema = z.object({
     selectedDays: z.array(z.number().int()).optional(),
     specificDates: z.array(z.string()).optional(),
     isExtension: z.boolean().optional(),
-    Ticket_Id: z.union([z.number().int(), z.string(), z.null()]).optional().transform(val => (val !== undefined && val !== null && val !== '') ? Number(val) : null)
+    Ticket_Id: z.union([z.number().int(), z.string(), z.null()]).optional().transform(val => (val !== undefined && val !== null && val !== '') ? Number(val) : (val === undefined ? undefined : null))
 }).superRefine((data, ctx) => {
     // Basic date range validation: end must not be before start
     if (data.Sch_Start_Date && data.Sch_End_Date) {

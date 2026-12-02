@@ -47,6 +47,11 @@ export type ScheduleCreationAttributes = Optional<ScheduleAttributes, 'Sch_Id'>;
 
 // Zod schemas for validation (NO PAGINATION)
 export const taskCreateSchema = z.object({
+  Task_Id: z.coerce.number()
+    .int('Task ID must be an integer')
+    .positive('Task ID must be positive')
+    .optional()
+    .nullable(),
   Task_Name: z.string()
     .min(1, 'Task name is required')
     .max(255, 'Task name must be 255 characters or less')
@@ -231,7 +236,7 @@ export function initTaskModel(sequelize: Sequelize): typeof Task {
       Task_Id: {
         type: DataTypes.INTEGER,
         primaryKey: true,
-        autoIncrement: true,
+        autoIncrement: false,
         field: 'Task_Id'
       },
       Task_Name: {
