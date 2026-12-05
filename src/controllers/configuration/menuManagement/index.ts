@@ -214,20 +214,7 @@ const getUserMenuRights = async (token: string | null): Promise<MenuRow[] | fals
             getCompanyDB(token),
         ]);
 
-        // Admin / management → full rights
-        if (userInfo && (isEqualNumber(userInfo.userTypeId, 0) || isEqualNumber(userInfo.userTypeId, 1))) {
-            const rows = await companyDB.query(
-                `SELECT *,
-                    1 AS Read_Rights,
-                    1 AS Add_Rights,
-                    1 AS Edit_Rights,
-                    1 AS Delete_Rights,
-                    1 AS Print_Rights
-                 FROM tbl_AppMenu`,
-                { type: QueryTypes.SELECT }
-            ) as MenuRow[];
-            return rows;
-        }
+        const isAdmin = userInfo != null && (isEqualNumber(userInfo.userTypeId, 0) || isEqualNumber(userInfo.userTypeId, 1));
 
         // Use Local_User_ID for rights query
         const localUserId = userInfo ? userInfo.localUserId : null;
@@ -239,7 +226,7 @@ const getUserMenuRights = async (token: string | null): Promise<MenuRow[] | fals
                 { type: QueryTypes.SELECT }
             ) as Promise<MenuRow[]>,
 
-            localUserId ? companyDB.query(
+            !isAdmin && localUserId ? companyDB.query(
                 `SELECT
                     ur.MenuId,
                     ur.Read_Rights,
@@ -270,17 +257,19 @@ const getUserMenuRights = async (token: string | null): Promise<MenuRow[] | fals
         const urMap = new Map(userRights.map(r => [r.MenuId, r]));
         const utrMap = new Map(userTypeRights.map(r => [r.MenuId, r]));
 
+        const defaultRight = isAdmin ? 1 : 0;
+
         // Merge rights
         const rows: MenuRow[] = menus.map(m => {
             const ur = urMap.get(m.id);
             const utr = utrMap.get(m.id);
             return {
                 ...m,
-                Read_Rights: ur?.Read_Rights ?? utr?.Read_Rights ?? 0,
-                Add_Rights: ur?.Add_Rights ?? utr?.Add_Rights ?? 0,
-                Edit_Rights: ur?.Edit_Rights ?? utr?.Edit_Rights ?? 0,
-                Delete_Rights: ur?.Delete_Rights ?? utr?.Delete_Rights ?? 0,
-                Print_Rights: ur?.Print_Rights ?? utr?.Print_Rights ?? 0,
+                Read_Rights: ur?.Read_Rights ?? utr?.Read_Rights ?? defaultRight,
+                Add_Rights: ur?.Add_Rights ?? utr?.Add_Rights ?? defaultRight,
+                Edit_Rights: ur?.Edit_Rights ?? utr?.Edit_Rights ?? defaultRight,
+                Delete_Rights: ur?.Delete_Rights ?? utr?.Delete_Rights ?? defaultRight,
+                Print_Rights: ur?.Print_Rights ?? utr?.Print_Rights ?? defaultRight,
             };
         });
 
@@ -473,17 +462,7 @@ const getUserTypeBasedRights = async (userType: number, token: string | null): P
             { type: QueryTypes.SELECT }
         ) as MenuRow[];
 
-        if (isEqualNumber(userType, 0) || isEqualNumber(userType, 1)) {
-            const rows: MenuRow[] = menus.map(m => ({
-                ...m,
-                Read_Rights: 1,
-                Add_Rights: 1,
-                Edit_Rights: 1,
-                Delete_Rights: 1,
-                Print_Rights: 1,
-            }));
-            return rows;
-        }
+        const defaultRight = isEqualNumber(userType, 0) || isEqualNumber(userType, 1) ? 1 : 0;
 
         let typeRights: any[] = [];
         try {
@@ -508,11 +487,11 @@ const getUserTypeBasedRights = async (userType: number, token: string | null): P
             const utr = utrMap.get(m.id);
             return {
                 ...m,
-                Read_Rights: utr?.Read_Rights ?? 0,
-                Add_Rights: utr?.Add_Rights ?? 0,
-                Edit_Rights: utr?.Edit_Rights ?? 0,
-                Delete_Rights: utr?.Delete_Rights ?? 0,
-                Print_Rights: utr?.Print_Rights ?? 0,
+                Read_Rights: utr?.Read_Rights ?? defaultRight,
+                Add_Rights: utr?.Add_Rights ?? defaultRight,
+                Edit_Rights: utr?.Edit_Rights ?? defaultRight,
+                Delete_Rights: utr?.Delete_Rights ?? defaultRight,
+                Print_Rights: utr?.Print_Rights ?? defaultRight,
             };
         });
 
