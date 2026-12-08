@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { Op } from 'sequelize';
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 import {
   created,
   updated,
@@ -12,11 +12,10 @@ import {
   initLeaveModel,
   formatLeaveForResponse,
   leaveCreateSchema,
+  permissionCreateSchema,
   leaveUpdateSchema,
   leaveQuerySchema,
   leaveIdSchema,
-  LeaveCreateInput,
-  LeaveUpdateInput,
   LeaveQueryParams,
   formatDateForSQLServer,
   formatDateTimeForSQLServer,
@@ -62,7 +61,6 @@ const checkUserPermission = (req: Request, permission?: string): boolean => {
   if (user.UserTypeId === 0) return true;
 
   if (permission === 'create_leave' && !(Number(user.UserTypeId) >= 1)) return false;
-  if (permission === 'update_leave' && ![1, 2].includes(user.UserTypeId)) return false;
   if (permission === 'delete_leave' && user.UserTypeId !== 1) return false;
   if (permission === 'view_leave' && !(Number(user.UserTypeId) >= 1)) return false;
   if (permission === 'approve_leave' && ![1, 2].includes(user.UserTypeId)) return false;
@@ -95,10 +93,14 @@ export const getLeaveList = async (req: Request, res: Response) => {
 
     const whereClause: any = {};
 
-    const user = (req as any).user;
-    const isStaff = ![0, 1].includes(user?.UserTypeId);
+    const user = req.user;
+    const isStaff = ![0, 1].includes(Number(user?.UserTypeId));
     if (isStaff) {
-      whereClause.User_Id = user?.Global_User_ID;
+      const userId = Number(user?.Global_User_ID);
+      if (!Number.isInteger(userId) || userId <= 0) {
+        return handleForbiddenError(res, 'A valid user is required to view leave records');
+      }
+      whereClause[Op.or] = [{ User_Id: userId }, { InCharge: userId }];
     } else if (UserId && UserId !== 0) {
       whereClause.User_Id = UserId;
     }
@@ -232,7 +234,8 @@ export const applyLeave = async (req: Request, res: Response) => {
     const sequelize = (req as any).companyDB;
     if (!sequelize) throw new Error('Database connection not available');
     
-    const validation = validateWithZod<LeaveCreateInput>(leaveCreateSchema, req.body);
+    const schema = req.body?.Kind === 'Permission' ? permissionCreateSchema : leaveCreateSchema;
+    const validation = validateWithZod<z.output<typeof schema>>(schema, req.body);
     if (!validation.success) {
       return res.status(400).json({ success: false, message: 'Validation failed', errors: validation.errors });
     }
@@ -320,24 +323,43 @@ export const applyLeave = async (req: Request, res: Response) => {
 // ─── PUT Update / Approve Leave (CORRECTED) ───────────────────────────────────
 export const updateLeave = async (req: Request, res: Response) => {
   try {
-    if (!checkUserPermission(req, 'update_leave')) {
+    const user = req.user;
+    const role = user?.UserTypeId == null ? NaN : Number(user.UserTypeId);
+    const actorId = Number(user?.Global_User_ID);
+    if (!Number.isInteger(role) || role < 0 || !Number.isInteger(actorId) || actorId <= 0) {
       return handleForbiddenError(res, 'You do not have permission to update leave');
     }
+    const isAdmin = role === 0 || role === 1;
 
     const sequelize = (req as any).companyDB;
     if (!sequelize) throw new Error('Database connection not available');
 
-    const validation = validateWithZod<LeaveUpdateInput>(leaveUpdateSchema, req.body);
+    const schema = leaveUpdateSchema.extend({
+      Status: z.enum(['Pending', 'Approved', 'Rejected', 'Cancelled']).optional().nullable(),
+      Department: z.string().max(100).optional().nullable(),
+      Reason: z.string().trim().min(1).max(500).optional(),
+    });
+    const validation = validateWithZod<z.infer<typeof schema>>(schema, req.body);
     if (!validation.success) {
       return res.status(400).json({ success: false, message: 'Validation failed', errors: validation.errors });
     }
 
-    const { Id, LeaveType_Id, Approver_Reason, Approved_By, Status } = validation.data!;
+    const { Id, LeaveType_Id, InCharge, Approver_Reason, Approved_By, Status, Department, Reason } = validation.data!;
 
-    // Check if record exists
-    const checkQuery = `SELECT Id FROM tbl_Leave_Master WHERE Id = :Id`;
+    const localUserId = Number(req.localUserId ?? user?.Local_User_ID);
+    const canReviewAssignment = role === 2 && Number.isInteger(localUserId) && localUserId > 0;
+    // InCharge is selected from the employee list, which uses company employee IDs.
+    const assignmentCondition = `User_Id <> InCharge AND EXISTS (
+      SELECT 1 FROM tbl_Employee_Master AS employee
+      WHERE employee.Emp_Id = tbl_Leave_Master.InCharge
+        AND employee.User_Mgt_Id = :LocalUserId
+        AND COALESCE(employee.Del_Flag, 0) = 0
+    )`;
+    const checkQuery = `SELECT Id, User_Id, Status${canReviewAssignment
+      ? `, CASE WHEN ${assignmentCondition} THEN 1 ELSE 0 END AS IsAssignedReviewer`
+      : ''} FROM tbl_Leave_Master WHERE Id = :Id`;
     const existingRecord = await sequelize.query(checkQuery, {
-      replacements: { Id },
+      replacements: canReviewAssignment ? { Id, LocalUserId: localUserId } : { Id },
       type: sequelize.QueryTypes.SELECT,
     });
 
@@ -345,23 +367,75 @@ export const updateLeave = async (req: Request, res: Response) => {
       return notFound(res, 'Leave record not found');
     }
 
-    // Build dynamic update query
+    const record = existingRecord[0];
+    const currentStatus = (record.Status ?? 'Pending').toLowerCase();
+    const isPending = currentStatus === 'pending';
+    const isOwner = Number(record.User_Id) === actorId;
+    if (Status === 'Cancelled') {
+      if (!isOwner) {
+        return handleForbiddenError(res, 'Only the requester can cancel this leave request');
+      }
+      if (currentStatus === 'cancelled') {
+        return res.status(200).json({ success: true, message: 'Request cancelled' });
+      }
+      if (!isPending) {
+        return res.status(409).json({ success: false, message: 'Only pending requests can be cancelled' });
+      }
+
+      const [, affected] = await sequelize.query(`
+        UPDATE tbl_Leave_Master
+        SET Status = 'Cancelled'
+        WHERE Id = :Id AND User_Id = :ActorId
+          AND LOWER(COALESCE(Status, 'Pending')) = 'pending'
+      `, {
+        replacements: { Id, ActorId: actorId },
+        type: sequelize.QueryTypes.UPDATE,
+      });
+
+      if (affected === 0) {
+        return res.status(409).json({ success: false, message: 'The request changed. Refresh and try again.' });
+      }
+      return res.status(200).json({ success: true, message: 'Request cancelled' });
+    }
+    if (currentStatus === 'cancelled') {
+      return res.status(409).json({ success: false, message: 'This request has been cancelled' });
+    }
+    const reviewsAssignedRequest = canReviewAssignment && isPending && Number(record.IsAssignedReviewer) === 1;
+    const editsOwnRequest = !isAdmin && !reviewsAssignedRequest && isOwner && isPending;
+    if (!isAdmin && !editsOwnRequest && !reviewsAssignedRequest) {
+      return handleForbiddenError(res, 'You do not have permission to update leave');
+    }
+    if (editsOwnRequest && ((Status != null && Status !== 'Pending') || Approved_By != null || Approver_Reason)) {
+      return handleForbiddenError(res, 'Only an approver can change the leave decision');
+    }
+
     const updateFields: string[] = [];
-    const replacements: any = { Id };
-    
-    if (LeaveType_Id !== undefined) {
+    const replacements: Record<string, string | number | null> = { Id };
+    if (isAdmin && InCharge !== undefined) {
+      updateFields.push('InCharge = :InCharge');
+      replacements.InCharge = InCharge;
+    }
+    if (editsOwnRequest && Department !== undefined) {
+      updateFields.push('Department = :Department');
+      replacements.Department = Department;
+    }
+    if (editsOwnRequest && Reason !== undefined) {
+      updateFields.push('Reason = :Reason');
+      replacements.Reason = Reason;
+    }
+    if (LeaveType_Id !== undefined && !reviewsAssignedRequest) {
       updateFields.push('LeaveType_Id = :LeaveType_Id');
       replacements.LeaveType_Id = LeaveType_Id;
     }
-    if (Approver_Reason !== undefined) {
+    if (!editsOwnRequest && Approver_Reason !== undefined) {
       updateFields.push('Approver_Reason = :Approver_Reason');
       replacements.Approver_Reason = Approver_Reason;
     }
-    if (Approved_By !== undefined) {
+    if (!editsOwnRequest && (Approved_By !== undefined || (Status && Status !== 'Pending'))) {
       updateFields.push('Approved_By = :Approved_By');
-      replacements.Approved_By = Approved_By;
+      replacements.Approved_By = Status === 'Pending' || Status === null ? null : actorId;
     }
-    if (Status !== undefined) {
+    if (!editsOwnRequest && Status !== undefined) {
       updateFields.push('Status = :Status');
       updateFields.push('Approved_At = :Approved_At');
       replacements.Status = Status;
@@ -375,16 +449,29 @@ export const updateLeave = async (req: Request, res: Response) => {
       });
     }
 
+    let accessCondition = "AND LOWER(COALESCE(Status, 'Pending')) <> 'cancelled'";
+    if (reviewsAssignedRequest) {
+      replacements.LocalUserId = localUserId;
+      accessCondition = `AND ${assignmentCondition} AND LOWER(COALESCE(Status, 'Pending')) = 'pending'`;
+    } else if (editsOwnRequest) {
+      replacements.ActorId = actorId;
+      accessCondition = "AND User_Id = :ActorId AND LOWER(COALESCE(Status, 'Pending')) = 'pending'";
+    }
+
     const updateQuery = `
       UPDATE tbl_Leave_Master 
       SET ${updateFields.join(', ')}
-      WHERE Id = :Id
+      WHERE Id = :Id ${accessCondition}
     `;
 
-    await sequelize.query(updateQuery, {
+    const [, affected] = await sequelize.query(updateQuery, {
       replacements,
       type: sequelize.QueryTypes.UPDATE
     });
+
+    if (affected === 0) {
+      return res.status(409).json({ success: false, message: 'The leave request changed. Refresh and try again.' });
+    }
 
     // Fetch updated record
     const selectQuery = `SELECT * FROM tbl_Leave_Master WHERE Id = :Id`;

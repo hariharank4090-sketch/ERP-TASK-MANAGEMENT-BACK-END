@@ -85,6 +85,38 @@ export const leaveCreateSchema = z.object({
   }
 );
 
+const permissionTime = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
+const permissionSession = /^Permission\|([^|]+)\|([^|]+)$/;
+
+const permissionMinutes = (from: string, to: string): number => {
+  const [fromHours, fromMinutes] = from.split(':').map(Number);
+  const [toHours, toMinutes] = to.split(':').map(Number);
+  return (toHours - fromHours) * 60 + toMinutes - fromMinutes;
+};
+
+export const permissionCreateSchema = z.object({
+  ...leaveCreateSchema.shape,
+  Kind: z.literal('Permission'),
+  Session: z.literal('Permission'),
+  NoOfDays: z.literal(0),
+  LeaveType_Id: z.null().default(null),
+  FromTime: z.string().regex(permissionTime, 'FromTime must use HH:mm'),
+  ToTime: z.string().regex(permissionTime, 'ToTime must use HH:mm'),
+}).refine((data) => data.FromDate.getTime() === data.ToDate.getTime(), {
+  path: ['ToDate'],
+  message: 'A permission must start and end on the same date',
+}).refine((data) => {
+  const minutes = permissionMinutes(data.FromTime, data.ToTime);
+  return minutes > 0 && minutes <= 120;
+}, {
+  path: ['ToTime'],
+  message: 'Permission duration must be between 1 and 120 minutes',
+}).transform(({ Kind, FromTime, ToTime, ...data }) => ({
+  ...data,
+  // The existing Session column stores the permission time range without adding leave days.
+  Session: [Kind, FromTime, ToTime].join('|'),
+}));
+
 export const leaveUpdateSchema = z.object({
   Id: z.coerce.number().int('Id must be an integer').positive('Valid Id is required'),
 
@@ -94,6 +126,8 @@ export const leaveUpdateSchema = z.object({
     .positive('LeaveType_Id must be positive')
     .optional()
     .nullable(),
+
+  InCharge: z.coerce.number().int().positive().optional(),
 
   Approver_Reason: z.string().max(500).optional().nullable(),
 
@@ -126,6 +160,21 @@ export const getStatusText = (status: string | null): string => {
 
 export const formatLeaveForResponse = (leave: any): Record<string, unknown> => {
   const leaveData = leave.get ? leave.get({ plain: true }) : leave;
+  const permission = typeof leaveData.Session === 'string'
+    ? permissionSession.exec(leaveData.Session)
+    : null;
+  if (permission) {
+    const [, FromTime, ToTime] = permission;
+    return {
+      ...leaveData,
+      Kind: 'Permission',
+      Session: 'Permission',
+      FromTime,
+      ToTime,
+      Minutes: permissionMinutes(FromTime, ToTime),
+      statusText: getStatusText(leaveData.Status),
+    };
+  }
   return {
     ...leaveData,
     statusText: getStatusText(leaveData.Status),

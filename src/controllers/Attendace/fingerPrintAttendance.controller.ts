@@ -595,6 +595,7 @@ const getSingleEmployeeAttendance = async (
             CROSS JOIN Numbers n
             WHERE
                 lm.Status = 'Approved'
+                AND (lm.Session IS NULL OR lm.Session NOT LIKE 'Permission|%')
                 AND DATEADD(DAY, n.n, CAST(lm.FromDate AS DATE)) <= CAST(lm.ToDate AS DATE)
         )
         SELECT
@@ -728,6 +729,7 @@ const getMultipleEmployeesAttendance = async (
             CROSS JOIN Numbers n
             WHERE
                 lm.Status = 'Approved'
+                AND (lm.Session IS NULL OR lm.Session NOT LIKE 'Permission|%')
                 AND DATEADD(DAY, n.n, CAST(lm.FromDate AS DATE)) <= CAST(lm.ToDate AS DATE)
         )
         SELECT
